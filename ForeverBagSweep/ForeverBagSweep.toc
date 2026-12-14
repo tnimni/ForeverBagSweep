@@ -1,0 +1,12 @@
+## Interface: 16001
+## AllowLoadGameType: standard, camelot
+## Title: ForeverBagSweep
+## Notes: Scans bags for sellable equipment, unneeded items, and BoE items to mail while protecting Equipment Manager sets.
+## Author: Tsachi
+## Version: 1.1.0
+## SavedVariables: ForeverBagSweepDB
+
+Compat.lua
+Scanner.lua
+UI.lua
+Core.lua

@@ -1,0 +1,343 @@
+local ADDON_NAME, ns = ...
+
+local Compat = ns.Compat
+local Scanner = {}
+ns.Scanner = Scanner
+
+-- Items that should never be flagged as unneeded (e.g., Hearthstone)
+local ALWAYS_PROTECTED_ITEM_IDS = {
+    [6948] = true, -- Hearthstone
+}
+
+-- Map equipLoc string to character inventory slot IDs for ilvl comparison
+local EQUIP_LOC_TO_SLOTS = {
+    INVTYPE_HEAD = { 1 },
+    INVTYPE_NECK = { 2 },
+    INVTYPE_SHOULDER = { 3 },
+    INVTYPE_CHEST = { 5 },
+    INVTYPE_ROBE = { 5 },
+    INVTYPE_WAIST = { 6 },
+    INVTYPE_LEGS = { 7 },
+    INVTYPE_FEET = { 8 },
+    INVTYPE_WRIST = { 9 },
+    INVTYPE_HAND = { 10 },
+    INVTYPE_FINGER = { 11, 12 },
+    INVTYPE_TRINKET = { 13, 14 },
+    INVTYPE_CLOAK = { 15 },
+    INVTYPE_WEAPON = { 16, 17 },
+    INVTYPE_2HWEAPON = { 16 },
+    INVTYPE_WEAPONMAINHAND = { 16 },
+    INVTYPE_WEAPONOFFHAND = { 17 },
+    INVTYPE_HOLDABLE = { 17 },
+    INVTYPE_SHIELD = { 17 },
+    INVTYPE_RANGED = { 18 },
+    INVTYPE_RANGEDRIGHT = { 18 },
+    INVTYPE_THROWN = { 18 },
+    INVTYPE_RELIC = { 18 },
+}
+
+local IGNORED_EQUIP_LOCS = {
+    INVTYPE_BAG = true,
+    INVTYPE_QUIVER = true,
+    INVTYPE_AMMO = true,
+    INVTYPE_TABARD = true,
+    INVTYPE_BODY = true, -- Shirt
+}
+
+local function addUnique(list, value)
+    for _, existing in ipairs(list) do
+        if existing == value then
+            return
+        end
+    end
+    table.insert(list, value)
+end
+
+-- Build lookup tables for all Equipment Manager sets:
+--   byBagSlot["bag:slot"] = { "SetA", "SetB" }
+--   byItemID[itemID]      = { "SetA", "SetB" }
+function Scanner.BuildEquipmentSetIndex()
+    local byBagSlot = {}
+    local byItemID = {}
+
+    if not C_EquipmentSet or not C_EquipmentSet.GetEquipmentSetIDs then
+        return byBagSlot, byItemID
+    end
+
+    local setIDs = C_EquipmentSet.GetEquipmentSetIDs()
+    if not setIDs then
+        return byBagSlot, byItemID
+    end
+
+    for _, setID in ipairs(setIDs) do
+        local name = C_EquipmentSet.GetEquipmentSetInfo(setID)
+        local setName = name or ("Set #" .. tostring(setID))
+
+        -- Exact bag+slot locations
+        if C_EquipmentSet.GetItemLocations then
+            local locations = C_EquipmentSet.GetItemLocations(setID)
+            if locations then
+                for _, loc in pairs(locations) do
+                    local unpacked = Compat.UnpackEquipmentLocation(loc)
+                    if unpacked and unpacked.isBags and unpacked.bag ~= nil and unpacked.slot ~= nil then
+                        local key = unpacked.bag .. ":" .. unpacked.slot
+                        byBagSlot[key] = byBagSlot[key] or {}
+                        addUnique(byBagSlot[key], setName)
+                    end
+                end
+            end
+        end
+
+        -- Fallback by itemID (protects set items even if bag slot cache hasn't refreshed yet)
+        if C_EquipmentSet.GetItemIDs then
+            local itemIDs = C_EquipmentSet.GetItemIDs(setID)
+            if itemIDs then
+                for _, itemID in pairs(itemIDs) do
+                    if itemID and itemID > 0 then
+                        byItemID[itemID] = byItemID[itemID] or {}
+                        addUnique(byItemID[itemID], setName)
+                    end
+                end
+            end
+        end
+    end
+
+    return byBagSlot, byItemID
+end
+
+-- Returns the lowest currently equipped item level for a given equipLoc (or nil if slot empty)
+local function getEquippedSlotItemLevel(equipLoc)
+    local slots = EQUIP_LOC_TO_SLOTS[equipLoc]
+    if not slots then
+        return nil
+    end
+    local minIlvl = nil
+    for _, invSlot in ipairs(slots) do
+        local equippedLink = GetInventoryItemLink and GetInventoryItemLink("player", invSlot)
+        if equippedLink then
+            local ilvl = Compat.GetDetailedItemLevelInfo(equippedLink)
+            if not ilvl then
+                local _, _, _, baseIlvl = Compat.GetItemInfo(equippedLink)
+                ilvl = baseIlvl
+            end
+            if ilvl and (not minIlvl or ilvl < minIlvl) then
+                minIlvl = ilvl
+            end
+        end
+    end
+    return minIlvl
+end
+
+local function isEquippableGear(equipLoc, classID)
+    if not equipLoc or equipLoc == "" or IGNORED_EQUIP_LOCS[equipLoc] then
+        return false
+    end
+    local armorClass = (Enum and Enum.ItemClass and Enum.ItemClass.Armor) or 4
+    local weaponClass = (Enum and Enum.ItemClass and Enum.ItemClass.Weapon) or 2
+    if classID == armorClass or classID == weaponClass then
+        return true
+    end
+    return EQUIP_LOC_TO_SLOTS[equipLoc] ~= nil
+end
+
+local function isConsumable(classID)
+    local consumableClass = (Enum and Enum.ItemClass and Enum.ItemClass.Consumable) or 0
+    return classID == consumableClass
+end
+
+function Scanner.ScanBags()
+    local db = ns.GetDB()
+    local byBagSlot, byItemID = Scanner.BuildEquipmentSetIndex()
+    local playerLevel = UnitLevel and UnitLevel("player") or 60
+
+    local results = {
+        sellEquipment = {},
+        unneededItems = {},
+        setEquipment = {},
+        boeItems = {},
+        keptCount = 0,
+        totalSellEquipmentCopper = 0,
+        totalUnneededCopper = 0,
+        totalBoECopper = 0,
+        grandTotalCopper = 0,
+        uncachedCount = 0,
+    }
+
+    local bags = Compat.GetPlayerBagIndices()
+
+    for _, bagID in ipairs(bags) do
+        local numSlots = Compat.GetContainerNumSlots(bagID)
+        for slot = 1, numSlots do
+            local info = Compat.GetContainerItemInfo(bagID, slot)
+            if info and info.itemID then
+                local itemID = info.itemID
+                local itemLink = info.hyperlink
+                local stackCount = info.stackCount or 1
+                local key = bagID .. ":" .. slot
+
+                local itemName, _, itemQuality, itemLevel, itemMinLevel, itemType, itemSubType,
+                    _, equipLoc, iconTexture, sellPrice, classID, subClassID, bindType =
+                    Compat.GetItemInfo(itemLink or itemID)
+
+                if not itemName then
+                    -- Item info not yet cached by client; request load and note uncached
+                    results.uncachedCount = results.uncachedCount + 1
+                    if C_Item and C_Item.RequestLoadItemDataByID then
+                        C_Item.RequestLoadItemDataByID(itemID)
+                    end
+                else
+                    local quality = info.quality ~= nil and info.quality or (itemQuality or 1)
+                    local detailedIlvl = Compat.GetDetailedItemLevelInfo(itemLink or itemID) or itemLevel or 0
+                    local unitPrice = (info.hasNoValue and 0) or (sellPrice or 0)
+                    local totalPrice = unitPrice * stackCount
+                    local isBound = Compat.IsBound(bagID, slot, info)
+                    local isQuestItem, questID, isActiveQuest = Compat.GetContainerItemQuestInfo(bagID, slot)
+                    local equippable = isEquippableGear(equipLoc, classID)
+                    local setNames = byBagSlot[key] or (equippable and byItemID[itemID] or nil)
+
+                    local isBoE = (bindType == 2) and (not isBound) -- LE_ITEM_BIND_ON_EQUIP == 2
+
+                    local entry = {
+                        bag = bagID,
+                        slot = slot,
+                        slotKey = key,
+                        itemID = itemID,
+                        name = itemName,
+                        link = itemLink or itemName,
+                        icon = info.iconFileID or iconTexture,
+                        quality = quality,
+                        ilvl = detailedIlvl,
+                        minLevel = itemMinLevel or 0,
+                        stackCount = stackCount,
+                        unitPrice = unitPrice,
+                        totalPrice = totalPrice,
+                        equipLoc = equipLoc,
+                        itemType = itemType,
+                        itemSubType = itemSubType,
+                        isBound = isBound,
+                        isBoE = isBoE,
+                        isLocked = info.isLocked or false,
+                        isEquippable = equippable,
+                        setNames = setNames,
+                        reason = "",
+                    }
+
+                    -- 1. Equipment Manager Set items are ALWAYS protected and listed separately
+                    if equippable and setNames and #setNames > 0 then
+                        entry.reason = "Set: " .. table.concat(setNames, ", ")
+                        table.insert(results.setEquipment, entry)
+
+                    -- 2. Always-protected or user Keep-listed items
+                    elseif ALWAYS_PROTECTED_ITEM_IDS[itemID] or db.keepItems[itemID] then
+                        results.keptCount = results.keptCount + 1
+
+                    -- 3. Active or flagged quest items are protected
+                    elseif isQuestItem or questID or isActiveQuest then
+                        -- Skip quest items so players never lose quest progress
+
+                    -- 4. User custom Junk list (non-set items manually marked as unneeded)
+                    elseif db.junkItems[itemID] then
+                        entry.reason = unitPrice > 0 and "Marked as Junk" or "Marked as Junk (No vendor value)"
+                        table.insert(results.unneededItems, entry)
+                        results.totalUnneededCopper = results.totalUnneededCopper + totalPrice
+
+                    -- 5. Non-set Equippable Gear & Unbound BoE items
+                    elseif equippable or isBoE then
+                        -- Track all unbound BoE items for the Mail BoE tab
+                        if isBoE then
+                            local boeEntry = {}
+                            for k, v in pairs(entry) do
+                                boeEntry[k] = v
+                            end
+                            local subtypeLabel = itemSubType or itemType or "Item"
+                            boeEntry.reason = "BoE " .. subtypeLabel .. " (Unbound — ready to mail)"
+                            table.insert(results.boeItems, boeEntry)
+                            results.totalBoECopper = results.totalBoECopper + totalPrice
+                        end
+
+                        if equippable then
+                            local qualityAllowed = (quality <= (db.maxSellQuality or 3))
+                            local boeAllowed = (not isBoE) or db.includeBoE or (quality == 0)
+
+                            if qualityAllowed and boeAllowed then
+                                local equippedIlvl = getEquippedSlotItemLevel(equipLoc)
+                                if quality == 0 then
+                                    entry.reason = "Poor quality equipment"
+                                elseif equippedIlvl and detailedIlvl > 0 and detailedIlvl < equippedIlvl then
+                                    entry.reason = string.format("Not in set (ilvl %d < %d equipped)", detailedIlvl, equippedIlvl)
+                                elseif isBoE then
+                                    entry.reason = "BoE gear (not in any set)"
+                                else
+                                    entry.reason = "Not in any Equipment Set"
+                                end
+
+                                if unitPrice > 0 then
+                                    table.insert(results.sellEquipment, entry)
+                                    results.totalSellEquipmentCopper = results.totalSellEquipmentCopper + totalPrice
+                                else
+                                    entry.reason = entry.reason .. " - No vendor value"
+                                    table.insert(results.unneededItems, entry)
+                                end
+                            end
+                        end
+
+                    -- 6. Poor-quality (Grey) non-equipment junk items
+                    elseif quality == 0 then
+                        if unitPrice > 0 then
+                            entry.reason = "Grey junk"
+                        else
+                            entry.reason = "Grey trash (No vendor value - safe to delete)"
+                        end
+                        table.insert(results.unneededItems, entry)
+                        results.totalUnneededCopper = results.totalUnneededCopper + totalPrice
+
+                    -- 7. Optional: Outdated low-level consumables
+                    elseif db.includeOldConsumables and isConsumable(classID) and itemMinLevel and itemMinLevel > 0 then
+                        if (playerLevel - itemMinLevel) >= 15 then
+                            entry.reason = string.format("Outdated consumable (req lvl %d)", itemMinLevel)
+                            table.insert(results.unneededItems, entry)
+                            results.totalUnneededCopper = results.totalUnneededCopper + totalPrice
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    results.grandTotalCopper = results.totalSellEquipmentCopper + results.totalUnneededCopper
+
+    -- Sort lists for clean readability
+    table.sort(results.sellEquipment, function(a, b)
+        if a.totalPrice ~= b.totalPrice then
+            return a.totalPrice > b.totalPrice
+        end
+        return a.name < b.name
+    end)
+
+    table.sort(results.unneededItems, function(a, b)
+        if a.totalPrice ~= b.totalPrice then
+            return a.totalPrice > b.totalPrice
+        end
+        return a.name < b.name
+    end)
+
+    table.sort(results.setEquipment, function(a, b)
+        if a.reason ~= b.reason then
+            return a.reason < b.reason
+        end
+        return a.name < b.name
+    end)
+
+    table.sort(results.boeItems, function(a, b)
+        if a.quality ~= b.quality then
+            return a.quality > b.quality
+        end
+        if a.ilvl ~= b.ilvl then
+            return a.ilvl > b.ilvl
+        end
+        return a.name < b.name
+    end)
+
+    ns.lastScan = results
+    return results
+end

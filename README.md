@@ -1,0 +1,69 @@
+# ForeverBagSweep
+
+A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans your bags to suggest equipment to sell, protects all Equipment Manager set gear, lists unneeded bag items, and lets you select and mail unbound BoE items.
+
+## Features
+
+- **Sell Gear Tab**: Finds equippable gear in your bags that is **not** part of any Equipment Manager set, displaying item level, comparison against your currently equipped slot, and vendor value. Unbound BoE items and Epic+ gear are excluded from vendor suggestions by default for safety.
+- **Unneeded Tab**: Lists grey/poor-quality junk, unsellable trash, optional outdated low-level consumables (15+ levels below your level), and any custom items you mark as junk.
+- **Mail BoE Tab**: Lists all unbound Bind-on-Equip (BoE) items in your bags with checkboxes to select which ones to mail. Includes recipient name autocomplete (recent recipients, your alts, friends, guildies, and Blizzard autocomplete), **Attach Only** to review before sending, and **Send Mail** with automatic 12-item batching.
+- **Gear Sets Tab (Protected)**: Automatically detects every piece of equipment belonging to any saved Equipment Manager set, shows which set(s) it belongs to, and **never** suggests or sells it.
+- **Keep List**: Click **Keep** on any row to permanently protect an item from sell suggestions.
+
+## Installation
+
+### Option 1: Download ZIP (Easiest)
+
+1. Click **Code** → **Download ZIP** on this repository (or download from [github.com/tnimni/ForeverBagSweep](https://github.com/tnimni/ForeverBagSweep)).
+2. Extract the downloaded ZIP archive.
+3. Copy the **`ForeverBagSweep`** folder (the folder containing `ForeverBagSweep.toc`) into your WoW Forever `AddOns` directory:
+   - **macOS**:
+     ```
+     /Applications/World of Warcraft/_forever_/Interface/AddOns/ForeverBagSweep
+     ```
+   - **Windows**:
+     ```
+     C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ForeverBagSweep
+     ```
+4. Fully restart World of Warcraft: Forever (new addon folders require a client restart, not just `/reload`).
+5. On the character select screen, click **AddOns** and verify **ForeverBagSweep** is enabled.
+
+### Option 2: Install via Git (macOS / Linux)
+
+```bash
+git clone https://github.com/tnimni/ForeverBagSweep.git
+cp -R ForeverBagSweep/ForeverBagSweep "/Applications/World of Warcraft/_forever_/Interface/AddOns/ForeverBagSweep"
+```
+
+### Option 2 (Windows PowerShell)
+
+```powershell
+git clone https://github.com/tnimni/ForeverBagSweep.git
+Copy-Item -Recurse -Force .\ForeverBagSweep\ForeverBagSweep "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ForeverBagSweep"
+```
+
+### Updating
+
+Pull the latest changes and copy the `ForeverBagSweep` folder over your existing installation, then run `/reload` in-game.
+
+## Usage
+
+- **At a Vendor**: Opens automatically if sellable gear or junk is found (toggleable via **Auto Vendor**). Click **Sell** on individual items or **Sell Tab Items** to sell all suggested items in the current tab.
+- **At a Mailbox**: Opens automatically to the **Mail BoE** tab when you have unbound BoE items (toggleable via **Auto Mailbox**). Check the items you want to send, type a recipient name (with autocomplete), and click **Attach Only** or **Send Mail**.
+- **Hover Tooltips**: Hover over any row in the list to view the full WoW item tooltip.
+
+## Slash Commands
+
+| Command | Description |
+| --- | --- |
+| `/fbs` or `/bagsweep` | Toggle the ForeverBagSweep window |
+| `/fbs scan` | Print a categorized bag scan report to chat |
+| `/fbs boe` or `/fbs mail` | Open the **Mail BoE** tab |
+| `/fbs mailto <name>` | Set the default recipient character for BoE mail |
+| `/fbs sets` | Open the protected **Gear Sets** tab |
+| `/fbs keep <itemLink or ID>` | Protect an item from sell suggestions |
+| `/fbs unkeep <itemLink or ID>` | Remove an item from the Keep list |
+| `/fbs junk <itemLink or ID>` | Mark an item as unneeded/junk |
+| `/fbs unjunk <itemLink or ID>` | Remove an item from the custom Junk list |
+| `/fbs maxquality <0-4>` | Max gear quality to suggest (`0`=Poor .. `4`=Epic, default `3`=Rare) |
+| `/fbs reset` | Reset settings and custom Keep/Junk lists |

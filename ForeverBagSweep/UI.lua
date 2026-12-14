@@ -1,0 +1,1303 @@
+local ADDON_NAME, ns = ...
+
+local Compat = ns.Compat
+local Scanner = ns.Scanner
+local UI = {}
+ns.UI = UI
+
+local FRAME_WIDTH = 620
+local FRAME_HEIGHT = 520
+local ROW_HEIGHT = 42
+
+local activeTab = "sellEquipment" -- "sellEquipment" | "unneededItems" | "boeItems" | "setEquipment"
+local mainFrame = nil
+local rowPool = {}
+local sellingInProgress = false
+local mailingInProgress = false
+local selectedBoE = {} -- [slotKey] = itemID
+local pendingMailQueue = nil
+local pendingMailRecipient = nil
+local pendingMailSentTotal = 0
+local syncingRecipientText = false
+
+local TAB_DEFS = {
+    { key = "sellEquipment", label = "Sell Gear",  color = { 1.0, 0.82, 0.0 } },
+    { key = "unneededItems", label = "Unneeded",   color = { 0.8, 0.8, 0.8 } },
+    { key = "boeItems",      label = "Mail BoE",   color = { 0.65, 0.5, 1.0 } },
+    { key = "setEquipment",  label = "Gear Sets",  color = { 0.3, 0.9, 0.4 } },
+}
+
+local function createBackdrop(frame, bgAlpha)
+    if BackdropTemplateMixin and not frame.SetBackdrop then
+        Mixin(frame, BackdropTemplateMixin)
+    end
+    if frame.SetBackdrop then
+        frame:SetBackdrop({
+            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+            tile = true,
+            tileSize = 32,
+            edgeSize = 16,
+            insets = { left = 4, right = 4, top = 4, bottom = 4 },
+        })
+        frame:SetBackdropColor(0.06, 0.06, 0.08, bgAlpha or 0.94)
+    end
+end
+
+local function createRow(parent, index)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(ROW_HEIGHT)
+    row:EnableMouse(true)
+
+    local bg = row:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(row)
+    if index % 2 == 0 then
+        bg:SetColorTexture(1, 1, 1, 0.04)
+    else
+        bg:SetColorTexture(1, 1, 1, 0.01)
+    end
+    row.bg = bg
+
+    local highlight = row:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints(row)
+    highlight:SetColorTexture(1, 1, 1, 0.08)
+
+    local selectCheck = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+    selectCheck:SetSize(22, 22)
+    selectCheck:SetPoint("LEFT", row, "LEFT", 4, 0)
+    selectCheck:Hide()
+    row.selectCheck = selectCheck
+
+    local icon = row:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(30, 30)
+    icon:SetPoint("LEFT", row, "LEFT", 6, 0)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.icon = icon
+
+    local stackText = row:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    stackText:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
+    row.stackText = stackText
+
+    local nameText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    nameText:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, -1)
+    nameText:SetWidth(290)
+    nameText:SetJustifyH("LEFT")
+    nameText:SetWordWrap(false)
+    row.nameText = nameText
+
+    local reasonText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    reasonText:SetPoint("BOTTOMLEFT", icon, "BOTTOMRIGHT", 8, 1)
+    reasonText:SetWidth(290)
+    reasonText:SetJustifyH("LEFT")
+    reasonText:SetWordWrap(false)
+    row.reasonText = reasonText
+
+    local priceText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    priceText:SetPoint("RIGHT", row, "RIGHT", -122, 0)
+    priceText:SetWidth(95)
+    priceText:SetJustifyH("RIGHT")
+    row.priceText = priceText
+
+    local sellBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    sellBtn:SetSize(52, 22)
+    sellBtn:SetPoint("RIGHT", row, "RIGHT", -62, 0)
+    sellBtn:SetText("Sell")
+    row.sellBtn = sellBtn
+
+    local keepBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    keepBtn:SetSize(52, 22)
+    keepBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+    keepBtn:SetText("Keep")
+    row.keepBtn = keepBtn
+
+    local protectedLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    protectedLabel:SetPoint("RIGHT", row, "RIGHT", -10, 0)
+    protectedLabel:SetText("|cff4ce666Protected|r")
+    protectedLabel:Hide()
+    row.protectedLabel = protectedLabel
+
+    row:SetScript("OnEnter", function(self)
+        if self.entry and GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            if GameTooltip.SetBagItem then
+                GameTooltip:SetBagItem(self.entry.bag, self.entry.slot)
+            elseif self.entry.link then
+                GameTooltip:SetHyperlink(self.entry.link)
+            end
+            GameTooltip:Show()
+        end
+    end)
+
+    row:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+
+    return row
+end
+
+-- Safely sells a queue of entries one by one
+local function sellQueue(queue, index, soldCount, totalCopper)
+    if not ns.isAtMerchant or index > #queue then
+        sellingInProgress = false
+        if soldCount > 0 then
+            ns.Print(string.format("Sold %d item(s) for %s.", soldCount, Compat.FormatMoney(totalCopper)))
+        end
+        UI.Refresh()
+        return
+    end
+
+    local entry = queue[index]
+    local info = Compat.GetContainerItemInfo(entry.bag, entry.slot)
+
+    -- Re-verify item is still in the exact slot and not locked before selling
+    if info and info.itemID == entry.itemID and not info.isLocked then
+        Compat.UseContainerItem(entry.bag, entry.slot)
+        soldCount = soldCount + 1
+        totalCopper = totalCopper + (entry.totalPrice or 0)
+    end
+
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.15, function()
+            sellQueue(queue, index + 1, soldCount, totalCopper)
+        end)
+    else
+        sellQueue(queue, index + 1, soldCount, totalCopper)
+    end
+end
+
+function UI.SellActiveTab()
+    if sellingInProgress then
+        return
+    end
+    if not ns.isAtMerchant then
+        ns.Print("Open a vendor window first to sell suggested items.")
+        return
+    end
+    if activeTab == "setEquipment" or activeTab == "boeItems" then
+        return
+    end
+
+    local results = Scanner.ScanBags()
+    local list = results[activeTab] or {}
+    local queue = {}
+
+    for _, entry in ipairs(list) do
+        if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
+            table.insert(queue, entry)
+        end
+    end
+
+    if #queue == 0 then
+        ns.Print("No vendorable items to sell in this tab.")
+        return
+    end
+
+    sellingInProgress = true
+    if mainFrame and mainFrame.sellAllBtn then
+        mainFrame.sellAllBtn:Disable()
+    end
+    sellQueue(queue, 1, 0, 0)
+end
+
+-- Mail helpers for BoE items
+local function pruneSelectedBoE(boeList)
+    local valid = {}
+    for _, entry in ipairs(boeList or {}) do
+        if selectedBoE[entry.slotKey] == entry.itemID then
+            valid[entry.slotKey] = entry.itemID
+        end
+    end
+    selectedBoE = valid
+end
+
+local function getSelectedBoEEntries(boeList)
+    local selected = {}
+    local totalCopper = 0
+    for _, entry in ipairs(boeList or {}) do
+        if selectedBoE[entry.slotKey] == entry.itemID then
+            table.insert(selected, entry)
+            totalCopper = totalCopper + (entry.totalPrice or 0)
+        end
+    end
+    return selected, totalCopper
+end
+
+local function ensureSendMailTabOpen()
+    if MailFrameTab_OnClick then
+        MailFrameTab_OnClick(nil, 2)
+    end
+end
+
+local function attachEntriesToMail(entries, maxToAttach)
+    local maxSlots = Compat.GetMaxMailAttachments()
+    local limit = math.min(maxToAttach or maxSlots, maxSlots)
+    local attached = {}
+
+    Compat.ClearCursor()
+
+    local entryIndex = 1
+    for mailSlot = 1, maxSlots do
+        if #attached >= limit or entryIndex > #entries then
+            break
+        end
+        if not Compat.GetSendMailItem(mailSlot) then
+            while entryIndex <= #entries do
+                local entry = entries[entryIndex]
+                entryIndex = entryIndex + 1
+                local info = Compat.GetContainerItemInfo(entry.bag, entry.slot)
+                if info and info.itemID == entry.itemID and not info.isLocked then
+                    Compat.PickupContainerItem(entry.bag, entry.slot)
+                    if ClickSendMailItemButton then
+                        ClickSendMailItemButton(mailSlot)
+                    end
+                    Compat.ClearCursor()
+                    table.insert(attached, entry)
+                    break
+                end
+            end
+        end
+    end
+
+    return attached
+end
+
+local function sendNextMailBatch()
+    if not ns.isAtMailbox or not pendingMailQueue or #pendingMailQueue == 0 then
+        local total = pendingMailSentTotal
+        local recipient = pendingMailRecipient
+        mailingInProgress = false
+        pendingMailQueue = nil
+        pendingMailRecipient = nil
+        pendingMailSentTotal = 0
+        if total > 0 and recipient then
+            ns.Print(string.format("Mailed %d BoE item(s) to %s.", total, recipient))
+        end
+        UI.Refresh()
+        return
+    end
+
+    ensureSendMailTabOpen()
+
+    local maxSlots = Compat.GetMaxMailAttachments()
+    local batch = {}
+    while #batch < maxSlots and #pendingMailQueue > 0 do
+        table.insert(batch, table.remove(pendingMailQueue, 1))
+    end
+
+    local attached = attachEntriesToMail(batch, maxSlots)
+    if #attached == 0 then
+        mailingInProgress = false
+        pendingMailQueue = nil
+        pendingMailRecipient = nil
+        pendingMailSentTotal = 0
+        ns.Print("No free mail attachment slots or selected BoE items could not be attached.")
+        UI.Refresh()
+        return
+    end
+
+    for _, entry in ipairs(attached) do
+        selectedBoE[entry.slotKey] = nil
+    end
+    pendingMailSentTotal = pendingMailSentTotal + #attached
+
+    if ns.RememberRecipient then
+        ns.RememberRecipient(pendingMailRecipient)
+    end
+
+    local subject = (#attached == 1) and (attached[1].name or "BoE Item") or ("BoE Items (" .. #attached .. ")")
+    if SendMail then
+        SendMail(pendingMailRecipient, subject, "")
+    else
+        mailingInProgress = false
+        pendingMailQueue = nil
+        ns.Print("SendMail API unavailable.")
+        UI.Refresh()
+    end
+end
+
+function UI.OnMailSendResult(success)
+    if not mailingInProgress then
+        if UI.IsShown() then
+            UI.Refresh()
+        end
+        return
+    end
+
+    if not success then
+        mailingInProgress = false
+        pendingMailQueue = nil
+        pendingMailRecipient = nil
+        pendingMailSentTotal = 0
+        ns.Print("Mail sending stopped (mail failed or mailbox closed).")
+        UI.Refresh()
+        return
+    end
+
+    if pendingMailQueue and #pendingMailQueue > 0 and ns.isAtMailbox then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.5, sendNextMailBatch)
+        else
+            sendNextMailBatch()
+        end
+    else
+        sendNextMailBatch()
+    end
+end
+
+function UI.CancelMailing()
+    if mailingInProgress then
+        mailingInProgress = false
+        pendingMailQueue = nil
+        pendingMailRecipient = nil
+        pendingMailSentTotal = 0
+    end
+end
+
+function UI.AttachSelectedBoE()
+    if mailingInProgress then
+        return
+    end
+    if not ns.isAtMailbox then
+        ns.Print("Open a mailbox first to attach BoE items.")
+        return
+    end
+
+    local results = Scanner.ScanBags()
+    pruneSelectedBoE(results.boeItems)
+    local selected = getSelectedBoEEntries(results.boeItems)
+
+    if #selected == 0 then
+        ns.Print("Select one or more BoE items first.")
+        return
+    end
+
+    ensureSendMailTabOpen()
+
+    local recipient = (ns.GetDB().mailRecipient or ""):match("^%s*(.-)%s*$")
+    if recipient ~= "" and SendMailNameEditBox and SendMailNameEditBox.SetText then
+        SendMailNameEditBox:SetText(recipient)
+    end
+
+    local attached = attachEntriesToMail(selected, Compat.GetMaxMailAttachments())
+    if #attached > 0 then
+        ns.Print(string.format("Attached %d BoE item(s) to outgoing mail.", #attached))
+        if #selected > #attached then
+            ns.Print(string.format("%d additional selected item(s) remain (max %d per mail).",
+                #selected - #attached, Compat.GetMaxMailAttachments()))
+        end
+    else
+        ns.Print("Could not attach items (mail attachment slots may be full).")
+    end
+    UI.Refresh()
+end
+
+function UI.SendSelectedBoE()
+    if mailingInProgress then
+        return
+    end
+    if not ns.isAtMailbox then
+        ns.Print("Open a mailbox first to send BoE items.")
+        return
+    end
+
+    local db = ns.GetDB()
+    local recipient = (db.mailRecipient or ""):match("^%s*(.-)%s*$")
+    if recipient == "" then
+        ns.Print("Enter a recipient character name in the 'To:' box first.")
+        if mainFrame and mainFrame.recipientBox then
+            mainFrame.recipientBox:SetFocus()
+        end
+        return
+    end
+
+    local results = Scanner.ScanBags()
+    pruneSelectedBoE(results.boeItems)
+    local selected = getSelectedBoEEntries(results.boeItems)
+
+    if #selected == 0 then
+        ns.Print("Select one or more BoE items first.")
+        return
+    end
+
+    mailingInProgress = true
+    pendingMailQueue = {}
+    for _, entry in ipairs(selected) do
+        table.insert(pendingMailQueue, entry)
+    end
+    pendingMailRecipient = recipient
+    pendingMailSentTotal = 0
+
+    if mainFrame and mainFrame.sendMailBtn then
+        mainFrame.sendMailBtn:Disable()
+    end
+    if mainFrame and mainFrame.attachMailBtn then
+        mainFrame.attachMailBtn:Disable()
+    end
+
+    sendNextMailBatch()
+end
+
+local function updateTabVisuals(results)
+    if not mainFrame or not mainFrame.tabs then
+        return
+    end
+
+    local counts = {
+        sellEquipment = #(results.sellEquipment or {}),
+        unneededItems = #(results.unneededItems or {}),
+        boeItems      = #(results.boeItems or {}),
+        setEquipment  = #(results.setEquipment or {}),
+    }
+
+    for _, def in ipairs(TAB_DEFS) do
+        local btn = mainFrame.tabs[def.key]
+        if btn then
+            btn:SetText(string.format("%s (%d)", def.label, counts[def.key] or 0))
+            if activeTab == def.key then
+                btn:LockHighlight()
+                btn.activeBar:Show()
+            else
+                btn:UnlockHighlight()
+                btn.activeBar:Hide()
+            end
+        end
+    end
+end
+
+function UI.Refresh()
+    if not mainFrame or not mainFrame:IsShown() then
+        return
+    end
+
+    local db = ns.GetDB()
+    local results = Scanner.ScanBags()
+    pruneSelectedBoE(results.boeItems)
+    updateTabVisuals(results)
+
+    -- Update vendor / mailbox status banner
+    if ns.isAtMerchant and ns.isAtMailbox then
+        mainFrame.statusText:SetText("|cff4ce666At Vendor & Mailbox|r")
+    elseif ns.isAtMerchant then
+        mainFrame.statusText:SetText("|cff4ce666At Vendor - Selling enabled|r")
+    elseif ns.isAtMailbox then
+        mainFrame.statusText:SetText("|cff9f80ffAt Mailbox - Mailing enabled|r")
+    else
+        mainFrame.statusText:SetText("|cff999999Visit a vendor to sell or a mailbox to mail BoEs|r")
+    end
+
+    -- Show/hide Mail Bar and adjust scroll container top anchor
+    if activeTab == "boeItems" then
+        mainFrame.mailBar:Show()
+        mainFrame.listContainer:ClearAllPoints()
+        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -108)
+        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
+
+        if not mainFrame.recipientBox:HasFocus() then
+            syncingRecipientText = true
+            mainFrame.recipientBox:SetText(db.mailRecipient or "")
+            syncingRecipientText = false
+        end
+    else
+        mainFrame.mailBar:Hide()
+        mainFrame.listContainer:ClearAllPoints()
+        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -70)
+        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
+    end
+
+    local list = results[activeTab] or {}
+    local scrollChild = mainFrame.scrollChild
+    local listWidth = mainFrame.scrollFrame:GetWidth() - 4
+
+    for i = 1, #rowPool do
+        rowPool[i]:Hide()
+    end
+
+    if #list == 0 then
+        if activeTab == "sellEquipment" then
+            mainFrame.emptyText:SetText("No non-set equipment suggested to sell.")
+        elseif activeTab == "unneededItems" then
+            mainFrame.emptyText:SetText("No unneeded bag items found.")
+        elseif activeTab == "boeItems" then
+            mainFrame.emptyText:SetText("No unbound BoE items found in your bags.")
+        else
+            mainFrame.emptyText:SetText("No Equipment Manager set items currently in your bags.")
+        end
+        mainFrame.emptyText:Show()
+        scrollChild:SetHeight(1)
+    else
+        mainFrame.emptyText:Hide()
+        for i, entry in ipairs(list) do
+            local row = rowPool[i]
+            if not row then
+                row = createRow(scrollChild, i)
+                rowPool[i] = row
+            end
+
+            row.entry = entry
+            row:SetWidth(listWidth)
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -((i - 1) * ROW_HEIGHT))
+            row:Show()
+
+            if activeTab == "boeItems" then
+                row.selectCheck:Show()
+                row.selectCheck:SetChecked(selectedBoE[entry.slotKey] == entry.itemID)
+                row.selectCheck:SetScript("OnClick", function(self)
+                    if self:GetChecked() then
+                        selectedBoE[entry.slotKey] = entry.itemID
+                    else
+                        selectedBoE[entry.slotKey] = nil
+                    end
+                    UI.Refresh()
+                end)
+                row.icon:ClearAllPoints()
+                row.icon:SetPoint("LEFT", row, "LEFT", 30, 0)
+                row.nameText:SetWidth(275)
+                row.reasonText:SetWidth(275)
+            else
+                row.selectCheck:Hide()
+                row.icon:ClearAllPoints()
+                row.icon:SetPoint("LEFT", row, "LEFT", 6, 0)
+                row.nameText:SetWidth(295)
+                row.reasonText:SetWidth(295)
+            end
+
+            row.icon:SetTexture(entry.icon or 134400)
+            if entry.stackCount and entry.stackCount > 1 then
+                row.stackText:SetText(tostring(entry.stackCount))
+                row.stackText:Show()
+            else
+                row.stackText:Hide()
+            end
+
+            local displayName = entry.link or entry.name
+            if entry.isEquippable and entry.ilvl and entry.ilvl > 0 then
+                displayName = displayName .. string.format(" |cffaaaaaa(ilvl %d)|r", entry.ilvl)
+            end
+            row.nameText:SetText(displayName)
+
+            if activeTab == "setEquipment" then
+                row.reasonText:SetText("|cff4ce666" .. (entry.reason or "In Equipment Set") .. "|r")
+                row.priceText:SetText("")
+                row.sellBtn:Hide()
+                row.keepBtn:Hide()
+                row.protectedLabel:Show()
+            elseif activeTab == "boeItems" then
+                row.reasonText:SetText("|cffb59eff" .. (entry.reason or "BoE") .. "|r")
+                row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
+                row.protectedLabel:Hide()
+                row.sellBtn:Hide()
+                row.keepBtn:Show()
+
+                row.keepBtn:SetScript("OnClick", function()
+                    db.keepItems[entry.itemID] = true
+                    db.junkItems[entry.itemID] = nil
+                    selectedBoE[entry.slotKey] = nil
+                    ns.Print("Added " .. (entry.link or entry.name) .. " to your Keep list (protected).")
+                    UI.Refresh()
+                end)
+            else
+                row.reasonText:SetText("|cffbbbbbb" .. (entry.reason or "") .. "|r")
+                row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
+                row.protectedLabel:Hide()
+                row.sellBtn:Show()
+                row.keepBtn:Show()
+
+                if ns.isAtMerchant and entry.totalPrice > 0 and not entry.isLocked and not sellingInProgress then
+                    row.sellBtn:Enable()
+                else
+                    row.sellBtn:Disable()
+                end
+
+                row.sellBtn:SetScript("OnClick", function()
+                    if ns.isAtMerchant and not entry.isLocked then
+                        Compat.UseContainerItem(entry.bag, entry.slot)
+                        if C_Timer and C_Timer.After then
+                            C_Timer.After(0.2, UI.Refresh)
+                        else
+                            UI.Refresh()
+                        end
+                    end
+                end)
+
+                row.keepBtn:SetScript("OnClick", function()
+                    db.keepItems[entry.itemID] = true
+                    db.junkItems[entry.itemID] = nil
+                    ns.Print("Added " .. (entry.link or entry.name) .. " to your Keep list (protected).")
+                    UI.Refresh()
+                end)
+            end
+        end
+        scrollChild:SetHeight(#list * ROW_HEIGHT)
+    end
+
+    -- Footer totals & action button states
+    if activeTab == "boeItems" then
+        local selected, selectedCopper = getSelectedBoEEntries(results.boeItems)
+        mainFrame.totalText:SetText(string.format(
+            "Selected: %d / %d BoE   |   Vendor Value: %s",
+            #selected,
+            #(results.boeItems or {}),
+            Compat.FormatMoney(selectedCopper)
+        ))
+
+        local hasSelection = #selected > 0
+        local hasRecipient = ((db.mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
+
+        if ns.isAtMailbox and hasSelection and not mailingInProgress then
+            mainFrame.attachMailBtn:Enable()
+        else
+            mainFrame.attachMailBtn:Disable()
+        end
+
+        if ns.isAtMailbox and hasSelection and hasRecipient and not mailingInProgress then
+            mainFrame.sendMailBtn:Enable()
+        else
+            mainFrame.sendMailBtn:Disable()
+        end
+
+        mainFrame.sellAllBtn:Hide()
+        mainFrame.rescanBtn:ClearAllPoints()
+        mainFrame.rescanBtn:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 14)
+    else
+        local tabCopper = 0
+        if activeTab == "sellEquipment" then
+            tabCopper = results.totalSellEquipmentCopper
+        elseif activeTab == "unneededItems" then
+            tabCopper = results.totalUnneededCopper
+        end
+
+        mainFrame.totalText:SetText(string.format(
+            "Tab Value: %s   |   All Suggested: %s",
+            Compat.FormatMoney(tabCopper),
+            Compat.FormatMoney(results.grandTotalCopper)
+        ))
+
+        mainFrame.sellAllBtn:Show()
+        mainFrame.rescanBtn:ClearAllPoints()
+        mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.sellAllBtn, "LEFT", -8, 0)
+
+        if activeTab == "setEquipment" then
+            mainFrame.sellAllBtn:SetText("Protected")
+            mainFrame.sellAllBtn:Disable()
+        else
+            mainFrame.sellAllBtn:SetText("Sell Tab Items")
+            if ns.isAtMerchant and tabCopper > 0 and not sellingInProgress then
+                mainFrame.sellAllBtn:Enable()
+            else
+                mainFrame.sellAllBtn:Disable()
+            end
+        end
+    end
+
+    -- Sync option checkboxes
+    mainFrame.boeCheck:SetChecked(db.includeBoE)
+    mainFrame.consumablesCheck:SetChecked(db.includeOldConsumables)
+    mainFrame.autoOpenCheck:SetChecked(db.autoOpenAtVendor)
+    mainFrame.autoOpenMailCheck:SetChecked(db.autoOpenAtMailbox)
+
+    -- Retry once shortly if some items were not yet cached by the game client
+    if results.uncachedCount > 0 and C_Timer and C_Timer.After then
+        C_Timer.After(0.4, function()
+            if mainFrame and mainFrame:IsShown() then
+                UI.Refresh()
+            end
+        end)
+    end
+end
+
+local function createCheckbox(parent, label, tooltip, onClick)
+    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    cb:SetSize(22, 22)
+    cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    cb.text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+    cb.text:SetText(label)
+    cb:SetScript("OnClick", function(self)
+        onClick(self:GetChecked() and true or false)
+        UI.Refresh()
+    end)
+    if tooltip then
+        cb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(label, 1, 1, 1)
+            GameTooltip:AddLine(tooltip, 0.8, 0.8, 0.8, true)
+            GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
+    end
+    return cb
+end
+
+function UI.Init()
+    if mainFrame then
+        return mainFrame
+    end
+
+    local f = CreateFrame("Frame", "ForeverBagSweepFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:SetSize(FRAME_WIDTH, FRAME_HEIGHT)
+    f:SetPoint("CENTER")
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    createBackdrop(f, 0.95)
+    f:Hide()
+
+    if UISpecialFrames then
+        table.insert(UISpecialFrames, "ForeverBagSweepFrame")
+    end
+
+    -- Title bar
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -12)
+    title:SetText("ForeverBagSweep")
+
+    local statusText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    statusText:SetPoint("LEFT", title, "RIGHT", 12, 0)
+    f.statusText = statusText
+
+    local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+
+    -- Tab buttons
+    f.tabs = {}
+    local tabWidth = math.floor((FRAME_WIDTH - 28) / #TAB_DEFS)
+    for i, def in ipairs(TAB_DEFS) do
+        local btn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        btn:SetSize(tabWidth - 4, 26)
+        btn:SetPoint("TOPLEFT", f, "TOPLEFT", 14 + (i - 1) * tabWidth, -38)
+        btn:SetText(def.label)
+
+        local activeBar = btn:CreateTexture(nil, "OVERLAY")
+        activeBar:SetHeight(3)
+        activeBar:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 2, 1)
+        activeBar:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 1)
+        activeBar:SetColorTexture(def.color[1], def.color[2], def.color[3], 1)
+        activeBar:Hide()
+        btn.activeBar = activeBar
+
+        btn:SetScript("OnClick", function()
+            activeTab = def.key
+            UI.Refresh()
+        end)
+
+        f.tabs[def.key] = btn
+    end
+
+    -- Mail Controls Bar (visible only on Mail BoE tab)
+    local mailBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    mailBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -68)
+    mailBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -68)
+    mailBar:SetHeight(36)
+    createBackdrop(mailBar, 0.75)
+    mailBar:Hide()
+    f.mailBar = mailBar
+
+    local toLabel = mailBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    toLabel:SetPoint("LEFT", mailBar, "LEFT", 10, 0)
+    toLabel:SetText("To:")
+
+    local recipientBox = CreateFrame("EditBox", "ForeverBagSweepRecipientBox", mailBar, "InputBoxTemplate")
+    recipientBox:SetSize(135, 22)
+    recipientBox:SetPoint("LEFT", toLabel, "RIGHT", 8, 0)
+    recipientBox:SetAutoFocus(false)
+    recipientBox:SetMaxLetters(64)
+
+    local function updateSendMailButtonState()
+        if not mainFrame or not mainFrame.sendMailBtn then
+            return
+        end
+        local hasRecipient = ((ns.GetDB().mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
+        local hasSelection = next(selectedBoE) ~= nil
+        if ns.isAtMailbox and hasSelection and hasRecipient and not mailingInProgress then
+            mainFrame.sendMailBtn:Enable()
+        else
+            mainFrame.sendMailBtn:Disable()
+        end
+    end
+
+    -- Custom high-strata autocomplete dropdown (works reliably in WoW Forever 1.60.1)
+    local MAX_SUGGESTIONS = 8
+    local acDropdown = CreateFrame("Frame", "ForeverBagSweepAutoComplete", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    acDropdown:SetFrameStrata("TOOLTIP")
+    acDropdown:SetWidth(195)
+    acDropdown:SetPoint("TOPLEFT", recipientBox, "BOTTOMLEFT", -6, -2)
+    createBackdrop(acDropdown, 0.96)
+    acDropdown:Hide()
+
+    local acButtons = {}
+    local acSuggestions = {}
+    local acSelectedIndex = 1
+    local lastTypedLength = 0
+
+    local function applySuggestion(name)
+        syncingRecipientText = true
+        recipientBox:SetText(name)
+        recipientBox:SetCursorPosition(#name)
+        recipientBox:HighlightText(0, 0)
+        syncingRecipientText = false
+        lastTypedLength = #name
+        ns.GetDB().mailRecipient = name
+        acDropdown:Hide()
+        updateSendMailButtonState()
+    end
+
+    for i = 1, MAX_SUGGESTIONS do
+        local btn = CreateFrame("Button", nil, acDropdown)
+        btn:SetHeight(20)
+        btn:SetPoint("TOPLEFT", acDropdown, "TOPLEFT", 6, -6 - (i - 1) * 20)
+        btn:SetPoint("TOPRIGHT", acDropdown, "TOPRIGHT", -6, -6 - (i - 1) * 20)
+
+        local selTex = btn:CreateTexture(nil, "BACKGROUND")
+        selTex:SetAllPoints(btn)
+        selTex:SetColorTexture(0.35, 0.28, 0.65, 0.65)
+        selTex:Hide()
+        btn.selTex = selTex
+
+        local hlTex = btn:CreateTexture(nil, "HIGHLIGHT")
+        hlTex:SetAllPoints(btn)
+        hlTex:SetColorTexture(1, 1, 1, 0.12)
+
+        local nameFS = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        nameFS:SetPoint("LEFT", btn, "LEFT", 4, 0)
+        nameFS:SetJustifyH("LEFT")
+        btn.nameFS = nameFS
+
+        local tagFS = btn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        tagFS:SetPoint("RIGHT", btn, "RIGHT", -4, 0)
+        tagFS:SetJustifyH("RIGHT")
+        btn.tagFS = tagFS
+
+        btn:SetScript("OnMouseDown", function(self)
+            if self.suggestionName then
+                applySuggestion(self.suggestionName)
+            end
+        end)
+
+        acButtons[i] = btn
+    end
+
+    local function stripSameRealm(fullName, currentRealmNoSpace)
+        if not fullName then
+            return nil
+        end
+        local name, realm = fullName:match("^([^%-]+)%-(.+)$")
+        if name and realm and currentRealmNoSpace then
+            if string.lower(realm:gsub("%s+", "")) == string.lower(currentRealmNoSpace) then
+                return name
+            end
+        end
+        return fullName
+    end
+
+    local function collectMailSuggestions(prefix)
+        local results = {}
+        local seen = {}
+        local lowerPrefix = string.lower((prefix or ""):match("^%s*(.-)%s*$"))
+        local playerName = UnitName and UnitName("player") or ""
+        local lowerPlayer = string.lower(playerName)
+        local currentRealm = (GetRealmName and GetRealmName()) or ""
+        local currentRealmNoSpace = currentRealm:gsub("%s+", "")
+
+        local function tryAdd(rawName, tag)
+            if #results >= MAX_SUGGESTIONS or not rawName or rawName == "" then
+                return
+            end
+            local name = stripSameRealm(rawName, currentRealmNoSpace)
+            local lower = string.lower(name)
+            if lower == lowerPlayer or seen[lower] then
+                return
+            end
+            if lowerPrefix == "" or lower:sub(1, #lowerPrefix) == lowerPrefix then
+                seen[lower] = true
+                table.insert(results, { name = name, tag = tag })
+            end
+        end
+
+        local db = ns.GetDB()
+
+        -- 1. Recent mail recipients
+        for _, recent in ipairs(db.recentRecipients or {}) do
+            tryAdd(recent, "Recent")
+        end
+
+        -- 2. Known alts on this realm
+        if currentRealm ~= "" and db.knownCharacters and db.knownCharacters[currentRealm] then
+            local alts = {}
+            for altName in pairs(db.knownCharacters[currentRealm]) do
+                table.insert(alts, altName)
+            end
+            table.sort(alts)
+            for _, altName in ipairs(alts) do
+                tryAdd(altName, "Alt")
+            end
+        end
+
+        -- 3. Blizzard native GetAutoCompleteResults
+        -- Modern WoW (10.x / 1.60.1): GetAutoCompleteResults(text, numResults, cursorPosition, allowFullMatch, includeBitfield, excludeBitfield) -> table
+        -- Legacy WoW:                 GetAutoCompleteResults(text, includeBitfield, excludeBitfield, maxResults, cursorPosition) -> varargs or table
+        local acFunc = (C_AutoComplete and C_AutoComplete.GetAutoCompleteResults) or GetAutoCompleteResults
+        if lowerPrefix ~= "" and acFunc then
+            local mailParams = (AUTOCOMPLETE_LIST and AUTOCOMPLETE_LIST.MAIL)
+                or (SendMailNameEditBox and SendMailNameEditBox.autoCompleteParams)
+            local includeMask = (mailParams and mailParams.include) or AUTOCOMPLETE_FLAG_ALL or 0xFFFFFFFF
+            local excludeMask = (mailParams and mailParams.exclude) or AUTOCOMPLETE_FLAG_NONE or 0
+
+            local function parseACResults(ok, r1, r2, r3, r4, r5, r6, r7, r8)
+                if not ok or r1 == nil then
+                    return 0
+                end
+                local added = 0
+                if type(r1) == "table" then
+                    for _, entry in ipairs(r1) do
+                        if type(entry) == "table" and entry.name then
+                            tryAdd(entry.name, "")
+                            added = added + 1
+                        elseif type(entry) == "string" then
+                            tryAdd(entry, "")
+                            added = added + 1
+                        end
+                    end
+                else
+                    for _, candidate in ipairs({ r1, r2, r3, r4, r5, r6, r7, r8 }) do
+                        if type(candidate) == "string" then
+                            tryAdd(candidate, "")
+                            added = added + 1
+                        end
+                    end
+                end
+                return added
+            end
+
+            -- Try modern 6-arg signature first
+            local added = parseACResults(pcall(acFunc, prefix, MAX_SUGGESTIONS, #prefix, true, includeMask, excludeMask))
+            -- Fallback to legacy 5-arg signature if modern returned nothing
+            if added == 0 then
+                parseACResults(pcall(acFunc, prefix, includeMask, excludeMask, MAX_SUGGESTIONS, #prefix))
+            end
+        end
+
+        -- 4. Friends list
+        if #results < MAX_SUGGESTIONS and C_FriendList and C_FriendList.GetNumFriends then
+            local ok, numFriends = pcall(C_FriendList.GetNumFriends)
+            if ok and numFriends then
+                for i = 1, numFriends do
+                    local okInfo, info = pcall(C_FriendList.GetFriendInfoByIndex, i)
+                    if okInfo and info and info.name then
+                        tryAdd(info.name, "Friend")
+                    end
+                end
+            end
+        end
+
+        -- 5. Guild roster
+        if #results < MAX_SUGGESTIONS and GetNumGuildMembers and GetGuildRosterInfo then
+            local ok, totalGuild = pcall(GetNumGuildMembers)
+            if ok and totalGuild and totalGuild > 0 then
+                for i = 1, totalGuild do
+                    local okInfo, memberName = pcall(GetGuildRosterInfo, i)
+                    if okInfo and memberName then
+                        tryAdd(memberName, "Guild")
+                    end
+                    if #results >= MAX_SUGGESTIONS then
+                        break
+                    end
+                end
+            end
+        end
+
+        return results
+    end
+
+    local function renderAutoComplete()
+        if #acSuggestions == 0 then
+            acDropdown:Hide()
+            return
+        end
+        if acSelectedIndex < 1 then
+            acSelectedIndex = #acSuggestions
+        elseif acSelectedIndex > #acSuggestions then
+            acSelectedIndex = 1
+        end
+
+        for i = 1, MAX_SUGGESTIONS do
+            local btn = acButtons[i]
+            local item = acSuggestions[i]
+            if item then
+                btn.suggestionName = item.name
+                btn.nameFS:SetText(item.name)
+                btn.tagFS:SetText(item.tag or "")
+                if i == acSelectedIndex then
+                    btn.selTex:Show()
+                else
+                    btn.selTex:Hide()
+                end
+                btn:Show()
+            else
+                btn.suggestionName = nil
+                btn:Hide()
+            end
+        end
+
+        acDropdown:SetHeight(12 + #acSuggestions * 20)
+        acDropdown:Show()
+    end
+
+    local function refreshAutoComplete(prefix, allowInline)
+        acSuggestions = collectMailSuggestions(prefix)
+        acSelectedIndex = 1
+        local trimmed = (prefix or ""):match("^%s*(.-)%s*$")
+        -- Hide dropdown if the only match is already typed verbatim
+        if #acSuggestions == 1 and string.lower(acSuggestions[1].name) == string.lower(trimmed) then
+            acDropdown:Hide()
+            return
+        end
+        -- Inline highlighted completion when typing forward (like Blizzard's SendMailNameEditBox)
+        if allowInline and #trimmed > 0 and acSuggestions[1] then
+            local match = acSuggestions[1].name
+            if #match > #trimmed and string.lower(match:sub(1, #trimmed)) == string.lower(trimmed) then
+                syncingRecipientText = true
+                recipientBox:SetText(match)
+                recipientBox:SetCursorPosition(#trimmed)
+                recipientBox:HighlightText(#trimmed, #match)
+                syncingRecipientText = false
+                ns.GetDB().mailRecipient = match
+                updateSendMailButtonState()
+            end
+        end
+        renderAutoComplete()
+    end
+
+    recipientBox:SetScript("OnTextChanged", function(self, userInput)
+        if syncingRecipientText then
+            return
+        end
+        local text = self:GetText() or ""
+        local typingForward = userInput and (#text > lastTypedLength)
+        lastTypedLength = #text
+        ns.GetDB().mailRecipient = text
+        updateSendMailButtonState()
+        if self:HasFocus() then
+            refreshAutoComplete(text, typingForward)
+        end
+    end)
+    recipientBox:SetScript("OnEditFocusGained", function(self)
+        local text = self:GetText() or ""
+        lastTypedLength = #text
+        refreshAutoComplete(text, false)
+    end)
+    recipientBox:SetScript("OnTabPressed", function()
+        if acDropdown:IsShown() and #acSuggestions > 0 then
+            acSelectedIndex = (acSelectedIndex % #acSuggestions) + 1
+            renderAutoComplete()
+        end
+    end)
+    recipientBox:SetScript("OnKeyDown", function(self, key)
+        if not acDropdown:IsShown() or #acSuggestions == 0 then
+            if key == "DOWN" then
+                refreshAutoComplete(self:GetText() or "")
+            end
+            return
+        end
+        if key == "DOWN" then
+            acSelectedIndex = (acSelectedIndex % #acSuggestions) + 1
+            renderAutoComplete()
+        elseif key == "UP" then
+            acSelectedIndex = acSelectedIndex - 1
+            if acSelectedIndex < 1 then
+                acSelectedIndex = #acSuggestions
+            end
+            renderAutoComplete()
+        end
+    end)
+    recipientBox:SetScript("OnEnterPressed", function(self)
+        if acDropdown:IsShown() and acSuggestions[acSelectedIndex] then
+            applySuggestion(acSuggestions[acSelectedIndex].name)
+            return
+        end
+        ns.GetDB().mailRecipient = self:GetText() or ""
+        acDropdown:Hide()
+        self:ClearFocus()
+        UI.Refresh()
+    end)
+    recipientBox:SetScript("OnEscapePressed", function(self)
+        if acDropdown:IsShown() then
+            acDropdown:Hide()
+            return
+        end
+        self:ClearFocus()
+    end)
+    recipientBox:SetScript("OnEditFocusLost", function(self)
+        ns.GetDB().mailRecipient = self:GetText() or ""
+        updateSendMailButtonState()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.12, function()
+                if not recipientBox:HasFocus() then
+                    acDropdown:Hide()
+                end
+            end)
+        else
+            acDropdown:Hide()
+        end
+    end)
+    f:HookScript("OnHide", function()
+        acDropdown:Hide()
+    end)
+    mailBar:HookScript("OnHide", function()
+        acDropdown:Hide()
+    end)
+    f.recipientBox = recipientBox
+
+    local selectAllBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
+    selectAllBtn:SetSize(70, 22)
+    selectAllBtn:SetPoint("LEFT", recipientBox, "RIGHT", 8, 0)
+    selectAllBtn:SetText("Select All")
+    selectAllBtn:SetScript("OnClick", function()
+        local results = Scanner.ScanBags()
+        for _, entry in ipairs(results.boeItems or {}) do
+            selectedBoE[entry.slotKey] = entry.itemID
+        end
+        UI.Refresh()
+    end)
+
+    local clearSelBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
+    clearSelBtn:SetSize(54, 22)
+    clearSelBtn:SetPoint("LEFT", selectAllBtn, "RIGHT", 4, 0)
+    clearSelBtn:SetText("Clear")
+    clearSelBtn:SetScript("OnClick", function()
+        selectedBoE = {}
+        UI.Refresh()
+    end)
+
+    local sendMailBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
+    sendMailBtn:SetSize(96, 22)
+    sendMailBtn:SetPoint("RIGHT", mailBar, "RIGHT", -8, 0)
+    sendMailBtn:SetText("Send Mail")
+    sendMailBtn:SetScript("OnClick", UI.SendSelectedBoE)
+    f.sendMailBtn = sendMailBtn
+
+    local attachMailBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
+    attachMailBtn:SetSize(96, 22)
+    attachMailBtn:SetPoint("RIGHT", sendMailBtn, "LEFT", -6, 0)
+    attachMailBtn:SetText("Attach Only")
+    attachMailBtn:SetScript("OnClick", UI.AttachSelectedBoE)
+    f.attachMailBtn = attachMailBtn
+
+    -- Scroll container box
+    local listContainer = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    listContainer:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -70)
+    listContainer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 78)
+    createBackdrop(listContainer, 0.75)
+    f.listContainer = listContainer
+
+    local scrollFrame = CreateFrame("ScrollFrame", "ForeverBagSweepScrollFrame", listContainer, "UIPanelScrollFrameTemplate")
+    scrollFrame:SetPoint("TOPLEFT", listContainer, "TOPLEFT", 6, -6)
+    scrollFrame:SetPoint("BOTTOMRIGHT", listContainer, "BOTTOMRIGHT", -26, 6)
+    f.scrollFrame = scrollFrame
+
+    local scrollChild = CreateFrame("Frame", nil, scrollFrame)
+    scrollChild:SetSize(FRAME_WIDTH - 64, 1)
+    scrollFrame:SetScrollChild(scrollChild)
+    f.scrollChild = scrollChild
+
+    local emptyText = listContainer:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    emptyText:SetPoint("CENTER", listContainer, "CENTER", 0, 0)
+    emptyText:Hide()
+    f.emptyText = emptyText
+
+    -- Options row
+    local boeCheck = createCheckbox(
+        f,
+        "Sell BoE Gear",
+        "When checked, unbound Bind-on-Equip gear (not in any set) is also listed in the Sell Gear tab.",
+        function(val)
+            ns.GetDB().includeBoE = val
+        end
+    )
+    boeCheck:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 48)
+    f.boeCheck = boeCheck
+
+    local consumablesCheck = createCheckbox(
+        f,
+        "Old Consumables",
+        "Flag low-level food, drink, and potions (15+ levels below your level) as unneeded.",
+        function(val)
+            ns.GetDB().includeOldConsumables = val
+        end
+    )
+    consumablesCheck:SetPoint("LEFT", boeCheck, "RIGHT", 112, 0)
+    f.consumablesCheck = consumablesCheck
+
+    local autoOpenCheck = createCheckbox(
+        f,
+        "Auto Vendor",
+        "Automatically open ForeverBagSweep when you talk to a merchant.",
+        function(val)
+            ns.GetDB().autoOpenAtVendor = val
+        end
+    )
+    autoOpenCheck:SetPoint("LEFT", consumablesCheck, "RIGHT", 122, 0)
+    f.autoOpenCheck = autoOpenCheck
+
+    local autoOpenMailCheck = createCheckbox(
+        f,
+        "Auto Mailbox",
+        "Automatically open the Mail BoE tab when you open a mailbox and have unbound BoE items.",
+        function(val)
+            ns.GetDB().autoOpenAtMailbox = val
+        end
+    )
+    autoOpenMailCheck:SetPoint("LEFT", autoOpenCheck, "RIGHT", 104, 0)
+    f.autoOpenMailCheck = autoOpenMailCheck
+
+    -- Footer bar
+    local totalText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    totalText:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 18)
+    f.totalText = totalText
+
+    local sellAllBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    sellAllBtn:SetSize(115, 24)
+    sellAllBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 14)
+    sellAllBtn:SetText("Sell Tab Items")
+    sellAllBtn:SetScript("OnClick", UI.SellActiveTab)
+    f.sellAllBtn = sellAllBtn
+
+    local rescanBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    rescanBtn:SetSize(76, 24)
+    rescanBtn:SetPoint("RIGHT", sellAllBtn, "LEFT", -8, 0)
+    rescanBtn:SetText("Rescan")
+    rescanBtn:SetScript("OnClick", UI.Refresh)
+    f.rescanBtn = rescanBtn
+
+    mainFrame = f
+    return f
+end
+
+function UI.Show(tabKey)
+    local f = UI.Init()
+    if tabKey then
+        activeTab = tabKey
+    end
+    f:Show()
+    UI.Refresh()
+end
+
+function UI.Toggle()
+    local f = UI.Init()
+    if f:IsShown() then
+        f:Hide()
+    else
+        f:Show()
+        UI.Refresh()
+    end
+end
+
+function UI.IsShown()
+    return mainFrame and mainFrame:IsShown() or false
+end

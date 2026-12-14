@@ -1,0 +1,319 @@
+local ADDON_NAME, ns = ...
+
+local Compat = ns.Compat
+local Scanner = ns.Scanner
+local UI = ns.UI
+
+ns.isAtMerchant = false
+ns.isAtMailbox = false
+
+local DEFAULTS = {
+    includeBoE = false,
+    includeOldConsumables = false,
+    autoOpenAtVendor = true,
+    autoOpenAtMailbox = true,
+    mailRecipient = "",
+    maxSellQuality = 3, -- 0=Poor, 1=Common, 2=Uncommon, 3=Rare, 4=Epic
+    keepItems = {},
+    junkItems = {},
+    recentRecipients = {},
+    knownCharacters = {},
+}
+
+function ns.RememberRecipient(name)
+    name = (name or ""):match("^%s*(.-)%s*$")
+    if name == "" then
+        return
+    end
+    local db = ns.GetDB()
+    local list = db.recentRecipients
+    local lower = string.lower(name)
+    for i = #list, 1, -1 do
+        if string.lower(list[i]) == lower then
+            table.remove(list, i)
+        end
+    end
+    table.insert(list, 1, name)
+    while #list > 15 do
+        table.remove(list)
+    end
+end
+
+local function recordCurrentCharacter()
+    if not UnitName then
+        return
+    end
+    local playerName = UnitName("player")
+    if not playerName or playerName == "" or playerName == "Unknown" then
+        return
+    end
+    local realm = (GetRealmName and GetRealmName()) or "Default"
+    local db = ns.GetDB()
+    db.knownCharacters[realm] = db.knownCharacters[realm] or {}
+    db.knownCharacters[realm][playerName] = true
+end
+
+function ns.Print(msg)
+    if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+        DEFAULT_CHAT_FRAME:AddMessage("|cff00ccff[ForeverBagSweep]|r " .. tostring(msg))
+    end
+end
+
+function ns.GetDB()
+    if not ForeverBagSweepDB then
+        ForeverBagSweepDB = {}
+    end
+    for k, v in pairs(DEFAULTS) do
+        if ForeverBagSweepDB[k] == nil then
+            if type(v) == "table" then
+                ForeverBagSweepDB[k] = {}
+            else
+                ForeverBagSweepDB[k] = v
+            end
+        end
+    end
+    return ForeverBagSweepDB
+end
+
+local function parseItemID(input)
+    if not input or input == "" then
+        return nil
+    end
+    local fromLink = string.match(input, "item:(%d+)")
+    if fromLink then
+        return tonumber(fromLink)
+    end
+    return tonumber(input)
+end
+
+local function printChatReport()
+    local results = Scanner.ScanBags()
+
+    ns.Print(string.format(
+        "Scan complete — Sell Gear: %d (%s) | Unneeded: %d (%s) | Unbound BoE: %d | Gear Sets: %d (protected)",
+        #results.sellEquipment,
+        Compat.FormatMoney(results.totalSellEquipmentCopper),
+        #results.unneededItems,
+        Compat.FormatMoney(results.totalUnneededCopper),
+        #results.boeItems,
+        #results.setEquipment
+    ))
+
+    if #results.sellEquipment > 0 then
+        ns.Print("|cffffd100Equipment suggested to sell:|r")
+        for _, entry in ipairs(results.sellEquipment) do
+            ns.Print(string.format("  - %s (ilvl %d) — %s — %s",
+                entry.link or entry.name,
+                entry.ilvl or 0,
+                entry.reason,
+                Compat.FormatMoney(entry.totalPrice)
+            ))
+        end
+    end
+
+    if #results.unneededItems > 0 then
+        ns.Print("|cffccccccUnneeded bag items:|r")
+        for _, entry in ipairs(results.unneededItems) do
+            local qty = entry.stackCount > 1 and ("x" .. entry.stackCount .. " ") or ""
+            ns.Print(string.format("  - %s%s — %s — %s",
+                qty,
+                entry.link or entry.name,
+                entry.reason,
+                Compat.FormatMoney(entry.totalPrice)
+            ))
+        end
+    end
+
+    if #results.boeItems > 0 then
+        ns.Print("|cffb59effUnbound BoE items (available to mail in /fbs boe):|r")
+        for _, entry in ipairs(results.boeItems) do
+            ns.Print(string.format("  - %s (ilvl %d) — %s",
+                entry.link or entry.name,
+                entry.ilvl or 0,
+                Compat.FormatMoney(entry.totalPrice)
+            ))
+        end
+    end
+
+    if #results.setEquipment > 0 then
+        ns.Print("|cff4ce666Equipment Manager Set items (protected, NOT suggested to sell):|r")
+        for _, entry in ipairs(results.setEquipment) do
+            ns.Print(string.format("  - %s — |cff4ce666%s|r",
+                entry.link or entry.name,
+                entry.reason
+            ))
+        end
+    end
+end
+
+local function printHelp()
+    ns.Print("Commands:")
+    ns.Print("  /fbs — Toggle the ForeverBagSweep window")
+    ns.Print("  /fbs scan — Print full bag scan report to chat")
+    ns.Print("  /fbs boe — Open the Mail BoE tab to select and mail BoE items")
+    ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
+    ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
+    ns.Print("  /fbs keep <itemLink or ID> — Protect an item from being suggested to sell")
+    ns.Print("  /fbs unkeep <itemLink or ID> — Remove an item from Keep list")
+    ns.Print("  /fbs junk <itemLink or ID> — Mark an item as unneeded/junk")
+    ns.Print("  /fbs unjunk <itemLink or ID> — Remove an item from custom Junk list")
+    ns.Print("  /fbs maxquality <0-4> — Max gear quality to suggest (default 3 = Rare)")
+    ns.Print("  /fbs reset — Reset all settings and custom lists")
+end
+
+local function handleSlashCommand(msg)
+    msg = (msg or ""):match("^%s*(.-)%s*$")
+    if msg == "" then
+        UI.Toggle()
+        return
+    end
+
+    local cmd, rest = msg:match("^(%S+)%s*(.-)$")
+    cmd = string.lower(cmd or "")
+
+    if cmd == "scan" then
+        printChatReport()
+    elseif cmd == "boe" or cmd == "mail" then
+        UI.Show("boeItems")
+    elseif cmd == "mailto" then
+        local name = (rest or ""):match("^%s*(.-)%s*$")
+        if name == "" then
+            ns.Print("Usage: /fbs mailto <CharacterName>")
+            return
+        end
+        ns.GetDB().mailRecipient = name
+        ns.RememberRecipient(name)
+        ns.Print("Default BoE mail recipient set to " .. name .. ".")
+        UI.Refresh()
+    elseif cmd == "sets" then
+        UI.Show("setEquipment")
+    elseif cmd == "keep" then
+        local itemID = parseItemID(rest)
+        if not itemID then
+            ns.Print("Usage: /fbs keep <itemLink or itemID>")
+            return
+        end
+        local db = ns.GetDB()
+        db.keepItems[itemID] = true
+        db.junkItems[itemID] = nil
+        ns.Print("Protected item ID " .. itemID .. " (added to Keep list).")
+        UI.Refresh()
+    elseif cmd == "unkeep" then
+        local itemID = parseItemID(rest)
+        if not itemID then
+            ns.Print("Usage: /fbs unkeep <itemLink or itemID>")
+            return
+        end
+        ns.GetDB().keepItems[itemID] = nil
+        ns.Print("Removed item ID " .. itemID .. " from Keep list.")
+        UI.Refresh()
+    elseif cmd == "junk" then
+        local itemID = parseItemID(rest)
+        if not itemID then
+            ns.Print("Usage: /fbs junk <itemLink or itemID>")
+            return
+        end
+        local db = ns.GetDB()
+        db.junkItems[itemID] = true
+        db.keepItems[itemID] = nil
+        ns.Print("Marked item ID " .. itemID .. " as unneeded/junk.")
+        UI.Refresh()
+    elseif cmd == "unjunk" then
+        local itemID = parseItemID(rest)
+        if not itemID then
+            ns.Print("Usage: /fbs unjunk <itemLink or itemID>")
+            return
+        end
+        ns.GetDB().junkItems[itemID] = nil
+        ns.Print("Removed item ID " .. itemID .. " from custom Junk list.")
+        UI.Refresh()
+    elseif cmd == "maxquality" then
+        local q = tonumber(rest)
+        if not q or q < 0 or q > 4 then
+            ns.Print("Usage: /fbs maxquality <0-4> (0=Poor, 1=Common, 2=Uncommon, 3=Rare, 4=Epic)")
+            return
+        end
+        ns.GetDB().maxSellQuality = math.floor(q)
+        ns.Print("Max sellable gear quality set to " .. math.floor(q) .. ".")
+        UI.Refresh()
+    elseif cmd == "reset" then
+        ForeverBagSweepDB = nil
+        ns.GetDB()
+        ns.Print("Settings and custom lists reset to defaults.")
+        UI.Refresh()
+    else
+        printHelp()
+    end
+end
+
+SLASH_FOREVERBAGSWEEP1 = "/fbs"
+SLASH_FOREVERBAGSWEEP2 = "/bagsweep"
+SlashCmdList["FOREVERBAGSWEEP"] = handleSlashCommand
+
+-- Event handling
+local eventFrame = CreateFrame("Frame")
+eventFrame:RegisterEvent("ADDON_LOADED")
+eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+eventFrame:RegisterEvent("MERCHANT_SHOW")
+eventFrame:RegisterEvent("MERCHANT_CLOSED")
+eventFrame:RegisterEvent("MAIL_SHOW")
+eventFrame:RegisterEvent("MAIL_CLOSED")
+eventFrame:RegisterEvent("MAIL_SEND_SUCCESS")
+eventFrame:RegisterEvent("MAIL_FAILED")
+eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+eventFrame:RegisterEvent("EQUIPMENT_SETS_CHANGED")
+
+eventFrame:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+        ns.GetDB()
+        recordCurrentCharacter()
+        ns.Print("Loaded for WoW Forever. Type |cffffd100/fbs|r to open.")
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        recordCurrentCharacter()
+    elseif event == "MERCHANT_SHOW" then
+        ns.isAtMerchant = true
+        local db = ns.GetDB()
+        if db.autoOpenAtVendor then
+            local results = Scanner.ScanBags()
+            if #results.sellEquipment > 0 or #results.unneededItems > 0 then
+                UI.Show(#results.sellEquipment > 0 and "sellEquipment" or "unneededItems")
+            elseif UI.IsShown() then
+                UI.Refresh()
+            end
+        elseif UI.IsShown() then
+            UI.Refresh()
+        end
+    elseif event == "MERCHANT_CLOSED" then
+        ns.isAtMerchant = false
+        if UI.IsShown() then
+            UI.Refresh()
+        end
+    elseif event == "MAIL_SHOW" then
+        ns.isAtMailbox = true
+        local db = ns.GetDB()
+        if db.autoOpenAtMailbox then
+            local results = Scanner.ScanBags()
+            if #results.boeItems > 0 then
+                UI.Show("boeItems")
+            elseif UI.IsShown() then
+                UI.Refresh()
+            end
+        elseif UI.IsShown() then
+            UI.Refresh()
+        end
+    elseif event == "MAIL_CLOSED" then
+        ns.isAtMailbox = false
+        UI.CancelMailing()
+        if UI.IsShown() then
+            UI.Refresh()
+        end
+    elseif event == "MAIL_SEND_SUCCESS" then
+        UI.OnMailSendResult(true)
+    elseif event == "MAIL_FAILED" then
+        UI.OnMailSendResult(false)
+    elseif event == "BAG_UPDATE_DELAYED" or event == "EQUIPMENT_SETS_CHANGED" then
+        if UI.IsShown() then
+            UI.Refresh()
+        end
+    end
+end)

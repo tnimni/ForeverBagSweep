@@ -1,0 +1,197 @@
+local ADDON_NAME, ns = ...
+
+local Compat = {}
+ns.Compat = Compat
+
+-- Container API wrappers (WoW Forever 1.60.1 uses modern C_Container namespace)
+function Compat.GetContainerNumSlots(bagID)
+    if C_Container and C_Container.GetContainerNumSlots then
+        return C_Container.GetContainerNumSlots(bagID) or 0
+    elseif GetContainerNumSlots then
+        return GetContainerNumSlots(bagID) or 0
+    end
+    return 0
+end
+
+function Compat.GetContainerItemInfo(bagID, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        return C_Container.GetContainerItemInfo(bagID, slot)
+    elseif GetContainerItemInfo then
+        local icon, itemCount, locked, quality, readable, lootable, itemLink, isFiltered, noValue, itemID, isBound =
+            GetContainerItemInfo(bagID, slot)
+        if not itemID then
+            return nil
+        end
+        return {
+            iconFileID = icon,
+            stackCount = itemCount or 1,
+            isLocked = locked,
+            quality = quality,
+            isReadable = readable,
+            hasLoot = lootable,
+            hyperlink = itemLink,
+            isFiltered = isFiltered,
+            hasNoValue = noValue,
+            itemID = itemID,
+            isBound = isBound,
+        }
+    end
+    return nil
+end
+
+function Compat.GetContainerItemQuestInfo(bagID, slot)
+    if C_Container and C_Container.GetContainerItemQuestInfo then
+        local info = C_Container.GetContainerItemQuestInfo(bagID, slot)
+        if type(info) == "table" then
+            return info.isQuestItem or false, info.questID, info.isActive or false
+        end
+    elseif GetContainerItemQuestInfo then
+        local isQuestItem, questID, isActive = GetContainerItemQuestInfo(bagID, slot)
+        return isQuestItem or false, questID, isActive or false
+    end
+    return false, nil, false
+end
+
+function Compat.UseContainerItem(bagID, slot)
+    if C_Container and C_Container.UseContainerItem then
+        C_Container.UseContainerItem(bagID, slot)
+    elseif UseContainerItem then
+        UseContainerItem(bagID, slot)
+    end
+end
+
+function Compat.PickupContainerItem(bagID, slot)
+    if C_Container and C_Container.PickupContainerItem then
+        C_Container.PickupContainerItem(bagID, slot)
+    elseif PickupContainerItem then
+        PickupContainerItem(bagID, slot)
+    end
+end
+
+function Compat.ClearCursor()
+    if ClearCursor then
+        ClearCursor()
+    end
+end
+
+function Compat.GetMaxMailAttachments()
+    return ATTACHMENTS_MAX_SEND or 12
+end
+
+function Compat.GetSendMailItem(index)
+    if GetSendMailItem then
+        return GetSendMailItem(index)
+    end
+    return nil
+end
+
+-- Item API wrappers
+function Compat.GetItemInfo(itemIdentifier)
+    if C_Item and C_Item.GetItemInfo then
+        return C_Item.GetItemInfo(itemIdentifier)
+    elseif GetItemInfo then
+        return GetItemInfo(itemIdentifier)
+    end
+    return nil
+end
+
+function Compat.GetDetailedItemLevelInfo(itemIdentifier)
+    if C_Item and C_Item.GetDetailedItemLevelInfo then
+        return C_Item.GetDetailedItemLevelInfo(itemIdentifier)
+    elseif GetDetailedItemLevelInfo then
+        return GetDetailedItemLevelInfo(itemIdentifier)
+    end
+    return nil
+end
+
+function Compat.IsBound(bagID, slot, containerInfo)
+    if containerInfo and containerInfo.isBound ~= nil then
+        return containerInfo.isBound
+    end
+    if ItemLocation and C_Item and C_Item.IsBound then
+        local loc = ItemLocation:CreateFromBagAndSlot(bagID, slot)
+        if loc and loc:IsValid() then
+            return C_Item.IsBound(loc)
+        end
+    end
+    return false
+end
+
+-- Equipment Manager unpacking wrapper (supports both modern and legacy clients)
+function Compat.UnpackEquipmentLocation(location)
+    if not location or location <= 1 then
+        return nil
+    end
+
+    if EquipmentManager_GetLocationData then
+        local data = EquipmentManager_GetLocationData(location)
+        if data then
+            return {
+                isPlayer = data.isPlayer or false,
+                isBank = data.isBank or false,
+                isBags = data.isBags or false,
+                bag = data.bag,
+                slot = data.slot,
+            }
+        end
+    elseif EquipmentManager_UnpackLocation then
+        local player, bank, bags, voidStorageOrSlot, slotOrBag, bagMaybe = EquipmentManager_UnpackLocation(location)
+        -- Handle both 5-return (player, bank, bags, slot, bag) and 6-return (player, bank, bags, voidStorage, slot, bag)
+        local slot, bag
+        if type(voidStorageOrSlot) == "boolean" then
+            slot = slotOrBag
+            bag = bagMaybe
+        else
+            slot = voidStorageOrSlot
+            bag = slotOrBag
+        end
+        return {
+            isPlayer = player or false,
+            isBank = bank or false,
+            isBags = bags or false,
+            bag = bag,
+            slot = slot,
+        }
+    end
+
+    return nil
+end
+
+-- Bag indices to scan (Backpack 0..4 plus Reagent Bag if present)
+function Compat.GetPlayerBagIndices()
+    local bags = {}
+    local maxBag = NUM_BAG_SLOTS or 4
+    for bagID = 0, maxBag do
+        table.insert(bags, bagID)
+    end
+    if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag then
+        local reagentBag = Enum.BagIndex.ReagentBag
+        if reagentBag > maxBag then
+            table.insert(bags, reagentBag)
+        end
+    end
+    return bags
+end
+
+-- Money formatting helper
+function Compat.FormatMoney(copper)
+    copper = tonumber(copper) or 0
+    if copper <= 0 then
+        return "|cff888888No value|r"
+    end
+    if GetCoinTextureString then
+        return GetCoinTextureString(copper)
+    end
+    local gold = math.floor(copper / 10000)
+    local silver = math.floor((copper % 10000) / 100)
+    local remCopper = copper % 100
+    local parts = {}
+    if gold > 0 then
+        table.insert(parts, string.format("|cffffd700%dg|r", gold))
+    end
+    if silver > 0 or gold > 0 then
+        table.insert(parts, string.format("|cffc7c7cf%ds|r", silver))
+    end
+    table.insert(parts, string.format("|cffeda55f%dc|r", remCopper))
+    return table.concat(parts, " ")
+end
