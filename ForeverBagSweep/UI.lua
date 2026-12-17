@@ -565,6 +565,18 @@ function UI.Refresh()
             end
 
             row.icon:SetTexture(entry.icon or 134400)
+            if entry.isUnusable then
+                row.icon:SetVertexColor(1.0, 0.35, 0.35)
+                row.bg:SetColorTexture(0.65, 0.12, 0.12, 0.16)
+            else
+                row.icon:SetVertexColor(1.0, 1.0, 1.0)
+                if i % 2 == 0 then
+                    row.bg:SetColorTexture(1, 1, 1, 0.04)
+                else
+                    row.bg:SetColorTexture(1, 1, 1, 0.01)
+                end
+            end
+
             if entry.stackCount and entry.stackCount > 1 then
                 row.stackText:SetText(tostring(entry.stackCount))
                 row.stackText:Show()
@@ -576,16 +588,28 @@ function UI.Refresh()
             if entry.isEquippable and entry.ilvl and entry.ilvl > 0 then
                 displayName = displayName .. string.format(" |cffaaaaaa(ilvl %d)|r", entry.ilvl)
             end
+            if entry.isUnusable then
+                displayName = displayName .. " |cffff4040[Can't Use]|r"
+            end
             row.nameText:SetText(displayName)
 
+            local unusablePrefix = ""
+            if entry.isUnusable then
+                if entry.unusableReason and entry.unusableReason ~= "" then
+                    unusablePrefix = string.format("|cffff5555Can't use (%s)|r  ", entry.unusableReason)
+                else
+                    unusablePrefix = "|cffff5555Can't use|r  "
+                end
+            end
+
             if activeTab == "setEquipment" then
-                row.reasonText:SetText("|cff4ce666" .. (entry.reason or "In Equipment Set") .. "|r")
+                row.reasonText:SetText(unusablePrefix .. "|cff4ce666" .. (entry.reason or "In Equipment Set") .. "|r")
                 row.priceText:SetText("")
                 row.sellBtn:Hide()
                 row.keepBtn:Hide()
                 row.protectedLabel:Show()
             elseif activeTab == "boeItems" then
-                row.reasonText:SetText("|cffb59eff" .. (entry.reason or "BoE") .. "|r")
+                row.reasonText:SetText(unusablePrefix .. "|cffb59eff" .. (entry.reason or "BoE") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.protectedLabel:Hide()
                 row.sellBtn:Hide()
@@ -599,7 +623,7 @@ function UI.Refresh()
                     UI.Refresh()
                 end)
             else
-                row.reasonText:SetText("|cffbbbbbb" .. (entry.reason or "") .. "|r")
+                row.reasonText:SetText(unusablePrefix .. "|cffbbbbbb" .. (entry.reason or "") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.protectedLabel:Hide()
                 row.sellBtn:Show()

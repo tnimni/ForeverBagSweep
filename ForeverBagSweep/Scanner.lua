@@ -196,6 +196,7 @@ function Scanner.ScanBags()
                     local setNames = byBagSlot[key] or (equippable and byItemID[itemID] or nil)
 
                     local isBoE = (bindType == 2) and (not isBound) -- LE_ITEM_BIND_ON_EQUIP == 2
+                    local isUnusable, unusableReason = Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
 
                     local entry = {
                         bag = bagID,
@@ -216,6 +217,8 @@ function Scanner.ScanBags()
                         itemSubType = itemSubType,
                         isBound = isBound,
                         isBoE = isBoE,
+                        isUnusable = isUnusable or false,
+                        unusableReason = unusableReason,
                         isLocked = info.isLocked or false,
                         isEquippable = equippable,
                         setNames = setNames,

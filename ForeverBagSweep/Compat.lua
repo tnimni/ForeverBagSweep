@@ -173,6 +173,85 @@ function Compat.GetPlayerBagIndices()
     return bags
 end
 
+-- Detect whether a bag item cannot be used/equipped by the player by scanning
+-- Blizzard tooltip red requirement lines (armor/weapon proficiency, class, race,
+-- level, profession, reputation, already known, etc.).
+local scanTooltip = nil
+
+local function isRedColor(r, g, b)
+    return r and g and b and r >= 0.9 and g <= 0.25 and b <= 0.25
+end
+
+local function isIgnoredRedLine(text)
+    if not text or text == "" then
+        return true
+    end
+    local lower = string.lower(text)
+    -- Broken gear durability ("Durability 0 / 50") is repairable, not unusable
+    if lower:find("durability", 1, true) then
+        return true
+    end
+    return false
+end
+
+function Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
+    -- 1. Modern WoW (10.x / Forever 1.60.1): C_TooltipInfo.GetBagItem
+    if C_TooltipInfo and C_TooltipInfo.GetBagItem then
+        local ok, data = pcall(C_TooltipInfo.GetBagItem, bagID, slot)
+        if ok and data and data.lines then
+            for i = 2, #data.lines do
+                local line = data.lines[i]
+                if line then
+                    if line.leftText and line.leftColor and isRedColor(line.leftColor.r, line.leftColor.g, line.leftColor.b) then
+                        if not isIgnoredRedLine(line.leftText) then
+                            return true, line.leftText
+                        end
+                    end
+                    if line.rightText and line.rightColor and isRedColor(line.rightColor.r, line.rightColor.g, line.rightColor.b) then
+                        if not isIgnoredRedLine(line.rightText) then
+                            return true, line.rightText
+                        end
+                    end
+                end
+            end
+        end
+    -- 2. Legacy fallback: hidden GameTooltip scan
+    elseif CreateFrame and WorldFrame then
+        if not scanTooltip then
+            scanTooltip = CreateFrame("GameTooltip", "ForeverBagSweepScanTooltip", nil, "GameTooltipTemplate")
+            scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
+        end
+        scanTooltip:ClearLines()
+        scanTooltip:SetBagItem(bagID, slot)
+        local numLines = scanTooltip:NumLines() or 0
+        for i = 2, numLines do
+            local leftFS = _G["ForeverBagSweepScanTooltipTextLeft" .. i]
+            if leftFS then
+                local text = leftFS:GetText()
+                local r, g, b = leftFS:GetTextColor()
+                if text and isRedColor(r, g, b) and not isIgnoredRedLine(text) then
+                    return true, text
+                end
+            end
+            local rightFS = _G["ForeverBagSweepScanTooltipTextRight" .. i]
+            if rightFS then
+                local text = rightFS:GetText()
+                local r, g, b = rightFS:GetTextColor()
+                if text and isRedColor(r, g, b) and not isIgnoredRedLine(text) then
+                    return true, text
+                end
+            end
+        end
+    end
+
+    -- 3. Direct level fallback if tooltip wasn't populated yet
+    if itemMinLevel and playerLevel and itemMinLevel > playerLevel then
+        return true, string.format("Requires Level %d", itemMinLevel)
+    end
+
+    return false, nil
+end
+
 -- Money formatting helper
 function Compat.FormatMoney(copper)
     copper = tonumber(copper) or 0

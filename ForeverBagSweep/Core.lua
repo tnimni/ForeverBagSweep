@@ -96,6 +96,16 @@ local function parseItemID(input)
     return tonumber(input)
 end
 
+local function formatUnusableTag(entry)
+    if not entry.isUnusable then
+        return ""
+    end
+    if entry.unusableReason and entry.unusableReason ~= "" then
+        return string.format(" |cffff4040[Can't Use: %s]|r", entry.unusableReason)
+    end
+    return " |cffff4040[Can't Use]|r"
+end
+
 local function printChatReport()
     local results = Scanner.ScanBags()
 
@@ -112,9 +122,10 @@ local function printChatReport()
     if #results.sellEquipment > 0 then
         ns.Print("|cffffd100Equipment suggested to sell:|r")
         for _, entry in ipairs(results.sellEquipment) do
-            ns.Print(string.format("  - %s (ilvl %d) — %s — %s",
+            ns.Print(string.format("  - %s (ilvl %d)%s — %s — %s",
                 entry.link or entry.name,
                 entry.ilvl or 0,
+                formatUnusableTag(entry),
                 entry.reason,
                 Compat.FormatMoney(entry.totalPrice)
             ))
@@ -125,9 +136,10 @@ local function printChatReport()
         ns.Print("|cffccccccUnneeded bag items:|r")
         for _, entry in ipairs(results.unneededItems) do
             local qty = entry.stackCount > 1 and ("x" .. entry.stackCount .. " ") or ""
-            ns.Print(string.format("  - %s%s — %s — %s",
+            ns.Print(string.format("  - %s%s%s — %s — %s",
                 qty,
                 entry.link or entry.name,
+                formatUnusableTag(entry),
                 entry.reason,
                 Compat.FormatMoney(entry.totalPrice)
             ))
@@ -137,9 +149,10 @@ local function printChatReport()
     if #results.boeItems > 0 then
         ns.Print("|cffb59effUnbound BoE items (available to mail in /fbs boe):|r")
         for _, entry in ipairs(results.boeItems) do
-            ns.Print(string.format("  - %s (ilvl %d) — %s",
+            ns.Print(string.format("  - %s (ilvl %d)%s — %s",
                 entry.link or entry.name,
                 entry.ilvl or 0,
+                formatUnusableTag(entry),
                 Compat.FormatMoney(entry.totalPrice)
             ))
         end
