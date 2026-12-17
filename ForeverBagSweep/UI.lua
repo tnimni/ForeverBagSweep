@@ -124,6 +124,12 @@ local function createRow(parent, index)
             elseif self.entry.link then
                 GameTooltip:SetHyperlink(self.entry.link)
             end
+            if self.entry.eval and self.entry.eval.tooltipLines then
+                GameTooltip:AddLine(" ")
+                for _, line in ipairs(self.entry.eval.tooltipLines) do
+                    GameTooltip:AddLine(line, 0.9, 0.9, 0.9, true)
+                end
+            end
             GameTooltip:Show()
         end
     end)
@@ -182,11 +188,20 @@ function UI.SellActiveTab()
     local results = Scanner.ScanBags()
     local list = results[activeTab] or {}
     local queue = {}
+    local skippedUpgrades = 0
 
     for _, entry in ipairs(list) do
         if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
-            table.insert(queue, entry)
+            if entry.eval and entry.eval.status == "upgrade" then
+                skippedUpgrades = skippedUpgrades + 1
+            else
+                table.insert(queue, entry)
+            end
         end
+    end
+
+    if skippedUpgrades > 0 then
+        ns.Print(string.format("Skipped %d upgrade item(s) for safety (use the row Sell button to override).", skippedUpgrades))
     end
 
     if #queue == 0 then
@@ -487,11 +502,24 @@ function UI.Refresh()
         mainFrame.statusText:SetText("|cff999999Visit a vendor to sell or a mailbox to mail BoEs|r")
     end
 
+    -- Update detected class/talent spec & stat priority line
+    if mainFrame.specText then
+        if results.specProfile then
+            mainFrame.specText:SetText(string.format(
+                "|cff00ccffSpec:|r %s   |cff888888(|r%s|cff888888)|r",
+                results.specProfile.label,
+                results.specProfile.priority
+            ))
+        else
+            mainFrame.specText:SetText("")
+        end
+    end
+
     -- Show/hide Mail Bar and adjust scroll container top anchor
     if activeTab == "boeItems" then
         mainFrame.mailBar:Show()
         mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -108)
+        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -124)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
 
         if not mainFrame.recipientBox:HasFocus() then
@@ -502,7 +530,7 @@ function UI.Refresh()
     else
         mainFrame.mailBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -70)
+        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -86)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
     end
 
@@ -564,10 +592,16 @@ function UI.Refresh()
                 row.reasonText:SetWidth(295)
             end
 
+            local isUpgrade = (not entry.isUnusable) and entry.eval and entry.eval.status == "upgrade"
+            local isSidegrade = (not entry.isUnusable) and entry.eval and entry.eval.status == "sidegrade"
+
             row.icon:SetTexture(entry.icon or 134400)
             if entry.isUnusable then
                 row.icon:SetVertexColor(1.0, 0.35, 0.35)
                 row.bg:SetColorTexture(0.65, 0.12, 0.12, 0.16)
+            elseif isUpgrade then
+                row.icon:SetVertexColor(1.0, 1.0, 1.0)
+                row.bg:SetColorTexture(0.12, 0.55, 0.22, 0.18)
             else
                 row.icon:SetVertexColor(1.0, 1.0, 1.0)
                 if i % 2 == 0 then
@@ -590,6 +624,15 @@ function UI.Refresh()
             end
             if entry.isUnusable then
                 displayName = displayName .. " |cffff4040[Can't Use]|r"
+            elseif isUpgrade then
+                local pct = entry.eval.pctDiff or 0
+                if pct > 0 and pct < 100 then
+                    displayName = displayName .. string.format(" |cff33ff66[Upgrade +%d%%]|r", pct)
+                else
+                    displayName = displayName .. " |cff33ff66[Upgrade]|r"
+                end
+            elseif isSidegrade then
+                displayName = displayName .. " |cffffd100[Sidegrade]|r"
             end
             row.nameText:SetText(displayName)
 
@@ -602,6 +645,13 @@ function UI.Refresh()
                 end
             end
 
+            local reasonColor = "|cffbbbbbb"
+            if isUpgrade then
+                reasonColor = "|cff66ff88"
+            elseif isSidegrade then
+                reasonColor = "|cffffdf70"
+            end
+
             if activeTab == "setEquipment" then
                 row.reasonText:SetText(unusablePrefix .. "|cff4ce666" .. (entry.reason or "In Equipment Set") .. "|r")
                 row.priceText:SetText("")
@@ -609,7 +659,8 @@ function UI.Refresh()
                 row.keepBtn:Hide()
                 row.protectedLabel:Show()
             elseif activeTab == "boeItems" then
-                row.reasonText:SetText(unusablePrefix .. "|cffb59eff" .. (entry.reason or "BoE") .. "|r")
+                local boeColor = isUpgrade and "|cff66ff88" or (isSidegrade and "|cffffdf70" or "|cffb59eff")
+                row.reasonText:SetText(unusablePrefix .. boeColor .. (entry.reason or "BoE") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.protectedLabel:Hide()
                 row.sellBtn:Hide()
@@ -623,7 +674,7 @@ function UI.Refresh()
                     UI.Refresh()
                 end)
             else
-                row.reasonText:SetText(unusablePrefix .. "|cffbbbbbb" .. (entry.reason or "") .. "|r")
+                row.reasonText:SetText(unusablePrefix .. reasonColor .. (entry.reason or "") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.protectedLabel:Hide()
                 row.sellBtn:Show()
@@ -789,6 +840,13 @@ function UI.Init()
     statusText:SetPoint("LEFT", title, "RIGHT", 12, 0)
     f.statusText = statusText
 
+    local specText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    specText:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    specText:SetPoint("RIGHT", f, "RIGHT", -32, 0)
+    specText:SetJustifyH("LEFT")
+    specText:SetWordWrap(false)
+    f.specText = specText
+
     local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
 
@@ -798,7 +856,7 @@ function UI.Init()
     for i, def in ipairs(TAB_DEFS) do
         local btn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
         btn:SetSize(tabWidth - 4, 26)
-        btn:SetPoint("TOPLEFT", f, "TOPLEFT", 14 + (i - 1) * tabWidth, -38)
+        btn:SetPoint("TOPLEFT", f, "TOPLEFT", 14 + (i - 1) * tabWidth, -54)
         btn:SetText(def.label)
 
         local activeBar = btn:CreateTexture(nil, "OVERLAY")
@@ -819,8 +877,8 @@ function UI.Init()
 
     -- Mail Controls Bar (visible only on Mail BoE tab)
     local mailBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    mailBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -68)
-    mailBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -68)
+    mailBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
+    mailBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
     mailBar:SetHeight(36)
     createBackdrop(mailBar, 0.75)
     mailBar:Hide()

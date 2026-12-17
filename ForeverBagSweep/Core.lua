@@ -109,6 +109,10 @@ end
 local function printChatReport()
     local results = Scanner.ScanBags()
 
+    if results.specProfile then
+        ns.Print(string.format("Spec: %s (%s)", results.specProfile.label, results.specProfile.priority))
+    end
+
     ns.Print(string.format(
         "Scan complete — Sell Gear: %d (%s) | Unneeded: %d (%s) | Unbound BoE: %d | Gear Sets: %d (protected)",
         #results.sellEquipment,
@@ -295,6 +299,10 @@ eventFrame:RegisterEvent("MAIL_SEND_SUCCESS")
 eventFrame:RegisterEvent("MAIL_FAILED")
 eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 eventFrame:RegisterEvent("EQUIPMENT_SETS_CHANGED")
+eventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_TALENT_UPDATE")
+pcall(eventFrame.RegisterEvent, eventFrame, "ACTIVE_TALENT_GROUP_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_SPECIALIZATION_CHANGED")
 
 eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
@@ -346,7 +354,12 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         UI.OnMailSendResult(true)
     elseif event == "MAIL_FAILED" then
         UI.OnMailSendResult(false)
-    elseif event == "BAG_UPDATE_DELAYED" or event == "EQUIPMENT_SETS_CHANGED" then
+    elseif event == "BAG_UPDATE_DELAYED"
+        or event == "EQUIPMENT_SETS_CHANGED"
+        or event == "PLAYER_EQUIPMENT_CHANGED"
+        or event == "PLAYER_TALENT_UPDATE"
+        or event == "ACTIVE_TALENT_GROUP_CHANGED"
+        or event == "PLAYER_SPECIALIZATION_CHANGED" then
         if UI.IsShown() then
             UI.Refresh()
         end

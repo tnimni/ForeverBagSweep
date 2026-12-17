@@ -1,0 +1,711 @@
+local ADDON_NAME, ns = ...
+
+local Compat = ns.Compat
+local Evaluator = {}
+ns.Evaluator = Evaluator
+
+-- Friendly short names for GetItemStats keys
+local STAT_LABELS = {
+    ITEM_MOD_STRENGTH_SHORT = "Str",
+    ITEM_MOD_AGILITY_SHORT = "Agi",
+    ITEM_MOD_INTELLECT_SHORT = "Int",
+    ITEM_MOD_SPIRIT_SHORT = "Spi",
+    ITEM_MOD_STAMINA_SHORT = "Stam",
+    ITEM_MOD_ATTACK_POWER_SHORT = "AP",
+    ITEM_MOD_RANGED_ATTACK_POWER_SHORT = "RAP",
+    ITEM_MOD_FERAL_ATTACK_POWER_SHORT = "Feral AP",
+    ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "DPS",
+    ITEM_MOD_SPELL_POWER_SHORT = "SP",
+    ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "Spell Dmg",
+    ITEM_MOD_SPELL_HEALING_DONE_SHORT = "Healing",
+    ITEM_MOD_MANA_REGENERATION_SHORT = "MP5",
+    ITEM_MOD_CRIT_RATING_SHORT = "Crit",
+    ITEM_MOD_CRIT_MELEE_RATING_SHORT = "Melee Crit",
+    ITEM_MOD_CRIT_RANGED_RATING_SHORT = "Ranged Crit",
+    ITEM_MOD_CRIT_SPELL_RATING_SHORT = "Spell Crit",
+    ITEM_MOD_HIT_RATING_SHORT = "Hit",
+    ITEM_MOD_HIT_MELEE_RATING_SHORT = "Melee Hit",
+    ITEM_MOD_HIT_RANGED_RATING_SHORT = "Ranged Hit",
+    ITEM_MOD_HIT_SPELL_RATING_SHORT = "Spell Hit",
+    ITEM_MOD_HASTE_RATING_SHORT = "Haste",
+    ITEM_MOD_HASTE_SPELL_RATING_SHORT = "Spell Haste",
+    ITEM_MOD_EXPERTISE_RATING_SHORT = "Exp",
+    ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT = "ArP",
+    ITEM_MOD_SPELL_PENETRATION_SHORT = "Spell Pen",
+    ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "Def",
+    ITEM_MOD_DODGE_RATING_SHORT = "Dodge",
+    ITEM_MOD_PARRY_RATING_SHORT = "Parry",
+    ITEM_MOD_BLOCK_RATING_SHORT = "Block",
+    ITEM_MOD_BLOCK_VALUE_SHORT = "Block Val",
+    ITEM_MOD_RESILIENCE_RATING_SHORT = "Resil",
+    ITEM_MOD_MASTERY_RATING_SHORT = "Mastery",
+    ITEM_MOD_VERSATILITY = "Vers",
+    RESISTANCE0_NAME = "Armor",
+}
+
+-- Reusable stat weight templates by archetype
+local PROFILES = {
+    MELEE_STR = {
+        priority = "Str > Hit > Crit > AP > Agi",
+        weights = {
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 6.5,
+            ITEM_MOD_STRENGTH_SHORT = 2.4,
+            ITEM_MOD_ATTACK_POWER_SHORT = 1.0,
+            ITEM_MOD_HIT_RATING_SHORT = 2.2,
+            ITEM_MOD_HIT_MELEE_RATING_SHORT = 2.2,
+            ITEM_MOD_CRIT_RATING_SHORT = 2.0,
+            ITEM_MOD_CRIT_MELEE_RATING_SHORT = 2.0,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.6,
+            ITEM_MOD_EXPERTISE_RATING_SHORT = 1.9,
+            ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT = 1.7,
+            ITEM_MOD_AGILITY_SHORT = 1.3,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.4,
+            ITEM_MOD_VERSATILITY = 1.3,
+            ITEM_MOD_STAMINA_SHORT = 0.45,
+            RESISTANCE0_NAME = 0.04,
+        },
+    },
+    MELEE_AGI = {
+        priority = "Agi > Hit > Crit > AP > Str",
+        weights = {
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 6.5,
+            ITEM_MOD_AGILITY_SHORT = 2.5,
+            ITEM_MOD_ATTACK_POWER_SHORT = 1.0,
+            ITEM_MOD_FERAL_ATTACK_POWER_SHORT = 1.0,
+            ITEM_MOD_HIT_RATING_SHORT = 2.2,
+            ITEM_MOD_HIT_MELEE_RATING_SHORT = 2.2,
+            ITEM_MOD_CRIT_RATING_SHORT = 2.0,
+            ITEM_MOD_CRIT_MELEE_RATING_SHORT = 2.0,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.6,
+            ITEM_MOD_EXPERTISE_RATING_SHORT = 1.8,
+            ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT = 1.6,
+            ITEM_MOD_STRENGTH_SHORT = 1.1,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.4,
+            ITEM_MOD_VERSATILITY = 1.3,
+            ITEM_MOD_STAMINA_SHORT = 0.45,
+            RESISTANCE0_NAME = 0.03,
+        },
+    },
+    RANGED_AGI = {
+        priority = "Agi > Ranged DPS > Hit > Crit > AP",
+        weights = {
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 7.0,
+            ITEM_MOD_AGILITY_SHORT = 2.6,
+            ITEM_MOD_RANGED_ATTACK_POWER_SHORT = 1.1,
+            ITEM_MOD_ATTACK_POWER_SHORT = 1.0,
+            ITEM_MOD_HIT_RATING_SHORT = 2.2,
+            ITEM_MOD_HIT_RANGED_RATING_SHORT = 2.2,
+            ITEM_MOD_CRIT_RATING_SHORT = 2.0,
+            ITEM_MOD_CRIT_RANGED_RATING_SHORT = 2.0,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.6,
+            ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT = 1.5,
+            ITEM_MOD_INTELLECT_SHORT = 0.55,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.4,
+            ITEM_MOD_VERSATILITY = 1.3,
+            ITEM_MOD_STAMINA_SHORT = 0.4,
+            RESISTANCE0_NAME = 0.02,
+        },
+    },
+    TANK_STR = {
+        priority = "Stam > Def/Dodge/Parry > Str > Armor",
+        weights = {
+            ITEM_MOD_STAMINA_SHORT = 2.5,
+            ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 2.3,
+            ITEM_MOD_DODGE_RATING_SHORT = 2.0,
+            ITEM_MOD_PARRY_RATING_SHORT = 2.0,
+            ITEM_MOD_BLOCK_RATING_SHORT = 1.6,
+            ITEM_MOD_BLOCK_VALUE_SHORT = 1.1,
+            ITEM_MOD_STRENGTH_SHORT = 1.5,
+            ITEM_MOD_AGILITY_SHORT = 1.1,
+            ITEM_MOD_HIT_RATING_SHORT = 1.3,
+            ITEM_MOD_HIT_MELEE_RATING_SHORT = 1.3,
+            ITEM_MOD_EXPERTISE_RATING_SHORT = 1.3,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.0,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.7,
+            ITEM_MOD_VERSATILITY = 1.5,
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 3.0,
+            RESISTANCE0_NAME = 0.22,
+        },
+    },
+    TANK_PALADIN = {
+        priority = "Stam > Def/Block > SP/Str > Int > Armor",
+        weights = {
+            ITEM_MOD_STAMINA_SHORT = 2.5,
+            ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 2.3,
+            ITEM_MOD_BLOCK_RATING_SHORT = 2.0,
+            ITEM_MOD_BLOCK_VALUE_SHORT = 1.3,
+            ITEM_MOD_DODGE_RATING_SHORT = 1.9,
+            ITEM_MOD_PARRY_RATING_SHORT = 1.9,
+            ITEM_MOD_SPELL_POWER_SHORT = 1.6,
+            ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = 1.4,
+            ITEM_MOD_STRENGTH_SHORT = 1.3,
+            ITEM_MOD_INTELLECT_SHORT = 0.9,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.7,
+            ITEM_MOD_VERSATILITY = 1.5,
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5,
+            RESISTANCE0_NAME = 0.22,
+        },
+    },
+    TANK_AGI = {
+        priority = "Stam > Agi > Armor > Dodge > AP",
+        weights = {
+            ITEM_MOD_STAMINA_SHORT = 2.5,
+            ITEM_MOD_AGILITY_SHORT = 2.4,
+            ITEM_MOD_DODGE_RATING_SHORT = 2.1,
+            ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 2.0,
+            ITEM_MOD_FERAL_ATTACK_POWER_SHORT = 1.1,
+            ITEM_MOD_ATTACK_POWER_SHORT = 0.9,
+            ITEM_MOD_STRENGTH_SHORT = 1.1,
+            ITEM_MOD_HIT_RATING_SHORT = 1.3,
+            ITEM_MOD_CRIT_RATING_SHORT = 1.2,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.6,
+            ITEM_MOD_VERSATILITY = 1.5,
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5,
+            RESISTANCE0_NAME = 0.28,
+        },
+    },
+    CASTER_DPS = {
+        priority = "SP > Int > Spell Hit > Spell Crit > Haste",
+        weights = {
+            ITEM_MOD_SPELL_POWER_SHORT = 2.4,
+            ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = 2.3,
+            ITEM_MOD_INTELLECT_SHORT = 2.0,
+            ITEM_MOD_HIT_SPELL_RATING_SHORT = 2.2,
+            ITEM_MOD_HIT_RATING_SHORT = 2.2,
+            ITEM_MOD_CRIT_SPELL_RATING_SHORT = 1.9,
+            ITEM_MOD_CRIT_RATING_SHORT = 1.9,
+            ITEM_MOD_HASTE_SPELL_RATING_SHORT = 1.8,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.8,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.5,
+            ITEM_MOD_VERSATILITY = 1.3,
+            ITEM_MOD_SPIRIT_SHORT = 0.7,
+            ITEM_MOD_MANA_REGENERATION_SHORT = 0.9,
+            ITEM_MOD_STAMINA_SHORT = 0.45,
+            RESISTANCE0_NAME = 0.02,
+        },
+    },
+    HEALER = {
+        priority = "Healing/SP > Int > Spi/MP5 > Crit > Haste",
+        weights = {
+            ITEM_MOD_SPELL_HEALING_DONE_SHORT = 2.4,
+            ITEM_MOD_SPELL_POWER_SHORT = 2.3,
+            ITEM_MOD_INTELLECT_SHORT = 2.2,
+            ITEM_MOD_SPIRIT_SHORT = 1.8,
+            ITEM_MOD_MANA_REGENERATION_SHORT = 2.1,
+            ITEM_MOD_CRIT_SPELL_RATING_SHORT = 1.6,
+            ITEM_MOD_CRIT_RATING_SHORT = 1.6,
+            ITEM_MOD_HASTE_SPELL_RATING_SHORT = 1.6,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.6,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.5,
+            ITEM_MOD_VERSATILITY = 1.3,
+            ITEM_MOD_STAMINA_SHORT = 0.45,
+            RESISTANCE0_NAME = 0.02,
+        },
+    },
+    ENHANCE_SHAMAN = {
+        priority = "Agi/Str > Weapon DPS > Hit > Crit > SP",
+        weights = {
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 6.0,
+            ITEM_MOD_AGILITY_SHORT = 2.2,
+            ITEM_MOD_STRENGTH_SHORT = 2.0,
+            ITEM_MOD_ATTACK_POWER_SHORT = 1.0,
+            ITEM_MOD_HIT_RATING_SHORT = 2.1,
+            ITEM_MOD_HIT_MELEE_RATING_SHORT = 2.1,
+            ITEM_MOD_CRIT_RATING_SHORT = 1.9,
+            ITEM_MOD_CRIT_MELEE_RATING_SHORT = 1.9,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.6,
+            ITEM_MOD_SPELL_POWER_SHORT = 1.3,
+            ITEM_MOD_INTELLECT_SHORT = 1.0,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.5,
+            ITEM_MOD_VERSATILITY = 1.3,
+            ITEM_MOD_STAMINA_SHORT = 0.45,
+            RESISTANCE0_NAME = 0.03,
+        },
+    },
+}
+
+-- Map (classFile, lowerSpecName) -> profile key
+local SPEC_PROFILE_MAP = {
+    WARRIOR = {
+        arms = "MELEE_STR",
+        fury = "MELEE_STR",
+        protection = "TANK_STR",
+        default = "MELEE_STR",
+    },
+    PALADIN = {
+        holy = "HEALER",
+        protection = "TANK_PALADIN",
+        retribution = "MELEE_STR",
+        default = "MELEE_STR",
+    },
+    HUNTER = {
+        ["beast mastery"] = "RANGED_AGI",
+        marksmanship = "RANGED_AGI",
+        survival = "RANGED_AGI",
+        default = "RANGED_AGI",
+    },
+    ROGUE = {
+        assassination = "MELEE_AGI",
+        combat = "MELEE_AGI",
+        outlaw = "MELEE_AGI",
+        subtlety = "MELEE_AGI",
+        default = "MELEE_AGI",
+    },
+    PRIEST = {
+        discipline = "HEALER",
+        holy = "HEALER",
+        shadow = "CASTER_DPS",
+        default = "CASTER_DPS",
+    },
+    SHAMAN = {
+        elemental = "CASTER_DPS",
+        enhancement = "ENHANCE_SHAMAN",
+        restoration = "HEALER",
+        default = "ENHANCE_SHAMAN",
+    },
+    MAGE = {
+        arcane = "CASTER_DPS",
+        fire = "CASTER_DPS",
+        frost = "CASTER_DPS",
+        default = "CASTER_DPS",
+    },
+    WARLOCK = {
+        affliction = "CASTER_DPS",
+        demonology = "CASTER_DPS",
+        destruction = "CASTER_DPS",
+        default = "CASTER_DPS",
+    },
+    DRUID = {
+        balance = "CASTER_DPS",
+        feral = "MELEE_AGI",
+        ["feral combat"] = "MELEE_AGI",
+        guardian = "TANK_AGI",
+        restoration = "HEALER",
+        default = "MELEE_AGI",
+    },
+    DEATHKNIGHT = {
+        blood = "TANK_STR",
+        frost = "MELEE_STR",
+        unholy = "MELEE_STR",
+        default = "MELEE_STR",
+    },
+    MONK = {
+        brewmaster = "TANK_AGI",
+        mistweaver = "HEALER",
+        windwalker = "MELEE_AGI",
+        default = "MELEE_AGI",
+    },
+    DEMONHUNTER = {
+        havoc = "MELEE_AGI",
+        vengeance = "TANK_AGI",
+        default = "MELEE_AGI",
+    },
+    EVOKER = {
+        devastation = "CASTER_DPS",
+        preservation = "HEALER",
+        augmentation = "CASTER_DPS",
+        default = "CASTER_DPS",
+    },
+}
+
+-- Detect player's class and active talent spec (supports both Modern GetSpecialization and Classic GetTalentTabInfo)
+function Evaluator.GetPlayerSpecProfile()
+    local classDisplay, classFile = UnitClass and UnitClass("player") or "Adventurer", "WARRIOR"
+    if UnitClass then
+        classDisplay, classFile = UnitClass("player")
+    end
+    classDisplay = classDisplay or "Unknown"
+    classFile = classFile or "WARRIOR"
+
+    local specName = nil
+    local role = nil
+
+    -- 1. Modern Specialization API (if available and active)
+    local getSpec = (C_SpecializationInfo and C_SpecializationInfo.GetSpecialization) or GetSpecialization
+    local getSpecInfo = (C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo) or GetSpecializationInfo
+    if getSpec and getSpecInfo then
+        local ok, specIndex = pcall(getSpec)
+        if ok and specIndex and specIndex > 0 then
+            local okInfo, _, name, _, _, specRole = pcall(getSpecInfo, specIndex)
+            if okInfo and name and name ~= "" then
+                specName = name
+                role = specRole
+            end
+        end
+    end
+
+    -- 2. Classic / Forever Talent Tree API (GetTalentTabInfo)
+    if not specName and GetNumTalentTabs and GetTalentTabInfo then
+        local okNum, numTabs = pcall(GetNumTalentTabs)
+        if okNum and numTabs and numTabs > 0 then
+            local bestName = nil
+            local bestPoints = 0
+            for tabIndex = 1, numTabs do
+                local okTab, r1, r2, r3, r4, r5 = pcall(GetTalentTabInfo, tabIndex)
+                if okTab then
+                    local tabName, pointsSpent
+                    if type(r1) == "string" then
+                        -- Classic Era / Vanilla layout: name, icon, pointsSpent
+                        tabName = r1
+                        pointsSpent = tonumber(r3) or 0
+                    elseif type(r2) == "string" then
+                        -- Cataclysm / Wrath layout: id, name, description, icon, pointsSpent
+                        tabName = r2
+                        pointsSpent = tonumber(r5) or 0
+                    end
+                    if tabName and pointsSpent and pointsSpent > bestPoints then
+                        bestPoints = pointsSpent
+                        bestName = tabName
+                    end
+                end
+            end
+            if bestName and bestPoints > 0 then
+                specName = bestName
+            end
+        end
+    end
+
+    local classMap = SPEC_PROFILE_MAP[classFile] or { default = "MELEE_STR" }
+    local profileKey = nil
+    if specName then
+        profileKey = classMap[string.lower(specName)]
+    end
+    if not profileKey and role then
+        if role == "TANK" then
+            profileKey = (classFile == "DRUID" or classFile == "MONK" or classFile == "DEMONHUNTER") and "TANK_AGI"
+                or (classFile == "PALADIN" and "TANK_PALADIN" or "TANK_STR")
+        elseif role == "HEALER" then
+            profileKey = "HEALER"
+        end
+    end
+    profileKey = profileKey or classMap.default or "MELEE_STR"
+
+    local profile = PROFILES[profileKey] or PROFILES.MELEE_STR
+    local label = specName and (specName .. " " .. classDisplay) or (classDisplay .. " (Default)")
+
+    return {
+        classDisplay = classDisplay,
+        classFile = classFile,
+        specName = specName,
+        label = label,
+        priority = profile.priority,
+        weights = profile.weights,
+    }
+end
+
+local function getItemStats(itemLink)
+    if not itemLink then
+        return {}
+    end
+    if C_Item and C_Item.GetItemStats then
+        local ok, stats = pcall(C_Item.GetItemStats, itemLink)
+        if ok and type(stats) == "table" then
+            return stats
+        end
+    elseif GetItemStats then
+        local ok, stats = pcall(GetItemStats, itemLink)
+        if ok and type(stats) == "table" then
+            return stats
+        end
+    end
+    return {}
+end
+
+function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl)
+    local stats = getItemStats(itemLink)
+    local score = 0
+    local hasWeightedStat = false
+
+    for statKey, value in pairs(stats) do
+        local w = weights[statKey]
+        if w and value and value ~= 0 then
+            score = score + (value * w)
+            hasWeightedStat = true
+        end
+    end
+
+    -- Fallback tiny ilvl tiebreaker when item has no weighted raw stats (e.g., proc trinkets)
+    if not hasWeightedStat and fallbackIlvl and fallbackIlvl > 0 then
+        score = fallbackIlvl * 0.25
+    end
+
+    return score, stats, hasWeightedStat
+end
+
+local function formatStatDiffSummary(itemStats, baseStats, weights, wantPositive)
+    local diffs = {}
+    local seen = {}
+
+    for statKey, w in pairs(weights) do
+        if w and w > 0 then
+            seen[statKey] = true
+            local itemVal = itemStats[statKey] or 0
+            local baseVal = baseStats[statKey] or 0
+            local delta = itemVal - baseVal
+            if delta ~= 0 then
+                local weighted = delta * w
+                if (wantPositive and weighted > 0) or ((not wantPositive) and weighted < 0) then
+                    table.insert(diffs, {
+                        key = statKey,
+                        label = STAT_LABELS[statKey] or statKey,
+                        delta = delta,
+                        impact = math.abs(weighted),
+                    })
+                end
+            end
+        end
+    end
+
+    table.sort(diffs, function(a, b)
+        return a.impact > b.impact
+    end)
+
+    local parts = {}
+    for i = 1, math.min(3, #diffs) do
+        local d = diffs[i]
+        local sign = d.delta > 0 and "+" or ""
+        local valStr
+        if d.key == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then
+            valStr = string.format("%s%.1f %s", sign, d.delta, d.label)
+        else
+            valStr = string.format("%s%d %s", sign, math.floor(d.delta + 0.5), d.label)
+        end
+        table.insert(parts, valStr)
+    end
+
+    return parts
+end
+
+-- Build a map of Equipment Manager set items per character inventory slot (1..19):
+--   setSlotItems[invSlot] = { { link = ..., setName = ..., ilvl = ... }, ... }
+function Evaluator.BuildEquipmentSetSlotIndex()
+    local slotMap = {}
+    if not C_EquipmentSet or not C_EquipmentSet.GetEquipmentSetIDs then
+        return slotMap
+    end
+
+    local setIDs = C_EquipmentSet.GetEquipmentSetIDs()
+    if not setIDs then
+        return slotMap
+    end
+
+    for _, setID in ipairs(setIDs) do
+        local setName = C_EquipmentSet.GetEquipmentSetInfo(setID) or ("Set #" .. tostring(setID))
+        local locations = C_EquipmentSet.GetItemLocations and C_EquipmentSet.GetItemLocations(setID)
+        local itemIDs = C_EquipmentSet.GetItemIDs and C_EquipmentSet.GetItemIDs(setID)
+
+        if locations then
+            for invSlot, loc in pairs(locations) do
+                local link = nil
+                local unpacked = Compat.UnpackEquipmentLocation(loc)
+                if unpacked then
+                    if unpacked.isPlayer and unpacked.slot and GetInventoryItemLink then
+                        link = GetInventoryItemLink("player", unpacked.slot)
+                    elseif unpacked.isBags and unpacked.bag ~= nil and unpacked.slot ~= nil then
+                        local bagInfo = Compat.GetContainerItemInfo(unpacked.bag, unpacked.slot)
+                        link = bagInfo and bagInfo.hyperlink or nil
+                    end
+                end
+                if not link and itemIDs and itemIDs[invSlot] and itemIDs[invSlot] > 0 then
+                    local _, itemLink = Compat.GetItemInfo(itemIDs[invSlot])
+                    link = itemLink
+                end
+                if link then
+                    local ilvl = Compat.GetDetailedItemLevelInfo(link) or 0
+                    slotMap[invSlot] = slotMap[invSlot] or {}
+                    table.insert(slotMap[invSlot], {
+                        link = link,
+                        setName = setName,
+                        ilvl = ilvl,
+                    })
+                end
+            end
+        end
+    end
+
+    return slotMap
+end
+
+-- Evaluate a bag equipment item against currently equipped gear AND Equipment Manager sets.
+-- Returns an evaluation table:
+--   { status = "upgrade"|"sidegrade"|"downgrade"|"unusable", pctDiff = number,
+--     shortReason = string, tooltipLines = { string, ... }, specLabel = string }
+function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
+    if entry.isUnusable then
+        return {
+            status = "unusable",
+            pctDiff = 0,
+            shortReason = nil,
+            specLabel = specProfile.label,
+            tooltipLines = {
+                string.format("Spec: %s (%s)", specProfile.label, specProfile.priority),
+                "|cffff5555Cannot be used by this character.|r",
+            },
+        }
+    end
+
+    if not slots or #slots == 0 then
+        return nil
+    end
+
+    local weights = specProfile.weights
+    local itemScore, itemStats, itemHasStats = Evaluator.ScoreItem(entry.link, weights, entry.ilvl)
+
+    -- 1. Find equipped comparison baseline (for 2-slot items like rings/trinkets, compare against the weaker equipped slot)
+    local equippedBaseline = nil
+    local hasEmptySlot = false
+    for _, invSlot in ipairs(slots) do
+        local eqLink = GetInventoryItemLink and GetInventoryItemLink("player", invSlot)
+        if not eqLink then
+            hasEmptySlot = true
+        else
+            local eqIlvl = Compat.GetDetailedItemLevelInfo(eqLink) or 0
+            local eqScore, eqStats, eqHasStats = Evaluator.ScoreItem(eqLink, weights, eqIlvl)
+            if (not equippedBaseline) or eqScore < equippedBaseline.score then
+                equippedBaseline = {
+                    link = eqLink,
+                    score = eqScore,
+                    stats = eqStats,
+                    hasStats = eqHasStats,
+                    ilvl = eqIlvl,
+                    source = "equipped",
+                }
+            end
+        end
+    end
+
+    -- 2. Find best Equipment Manager set item across those slots
+    local bestSetBaseline = nil
+    if setSlotIndex then
+        for _, invSlot in ipairs(slots) do
+            local setEntries = setSlotIndex[invSlot]
+            if setEntries then
+                for _, se in ipairs(setEntries) do
+                    local sScore, sStats, sHasStats = Evaluator.ScoreItem(se.link, weights, se.ilvl)
+                    if (not bestSetBaseline) or sScore > bestSetBaseline.score then
+                        bestSetBaseline = {
+                            link = se.link,
+                            score = sScore,
+                            stats = sStats,
+                            hasStats = sHasStats,
+                            ilvl = se.ilvl,
+                            setName = se.setName,
+                            source = "set '" .. se.setName .. "'",
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    -- Choose primary comparison baseline:
+    -- If player has an empty slot and no better set piece, it's an immediate upgrade.
+    if hasEmptySlot and (not bestSetBaseline or itemScore > bestSetBaseline.score) then
+        local topGains = formatStatDiffSummary(itemStats, {}, weights, true)
+        local statText = #topGains > 0 and (": " .. table.concat(topGains, ", ")) or ""
+        return {
+            status = "upgrade",
+            pctDiff = 100,
+            shortReason = "Empty slot upgrade" .. statText,
+            specLabel = specProfile.label,
+            tooltipLines = {
+                string.format("Spec: %s (%s)", specProfile.label, specProfile.priority),
+                "|cff33ff66Upgrade: Fills an empty equipment slot|r" .. statText,
+            },
+        }
+    end
+
+    -- Pick the stronger of equipped vs best set item as the bar to beat
+    local baseline = equippedBaseline
+    local comparedBoth = false
+    if bestSetBaseline then
+        if not baseline or bestSetBaseline.score > baseline.score then
+            baseline = bestSetBaseline
+        else
+            comparedBoth = true
+        end
+    end
+
+    if not baseline then
+        return nil
+    end
+
+    local diff = itemScore - baseline.score
+    local pctDiff = 0
+    if baseline.score > 0 then
+        pctDiff = math.floor(((diff / baseline.score) * 100) + 0.5)
+    elseif itemScore > 0 then
+        pctDiff = 100
+    end
+
+    local status
+    if pctDiff >= 3 or (diff > 1.5 and baseline.score <= 0) then
+        status = "upgrade"
+    elseif pctDiff <= -3 or (diff < -1.5 and itemScore <= 0) then
+        status = "downgrade"
+    else
+        status = "sidegrade"
+    end
+
+    local targetLabel = comparedBoth and "equipped & sets" or baseline.source
+    local topStats
+    if status == "upgrade" then
+        topStats = formatStatDiffSummary(itemStats, baseline.stats, weights, true)
+    elseif status == "downgrade" then
+        topStats = formatStatDiffSummary(itemStats, baseline.stats, weights, false)
+    else
+        local gains = formatStatDiffSummary(itemStats, baseline.stats, weights, true)
+        local losses = formatStatDiffSummary(itemStats, baseline.stats, weights, false)
+        topStats = {}
+        if gains[1] then table.insert(topStats, gains[1]) end
+        if losses[1] then table.insert(topStats, losses[1]) end
+    end
+
+    local statSummary = #topStats > 0 and table.concat(topStats, ", ") or
+        ((not itemHasStats) and "no priority stats for spec" or string.format("ilvl %d vs %d", entry.ilvl or 0, baseline.ilvl or 0))
+
+    local shortReason
+    if status == "upgrade" then
+        shortReason = string.format("Better than %s (+%d%%): %s", targetLabel, pctDiff, statSummary)
+    elseif status == "downgrade" then
+        shortReason = string.format("Worse than %s (%d%%): %s", targetLabel, pctDiff, statSummary)
+    else
+        shortReason = string.format("Similar to %s (%+d%%): %s", targetLabel, pctDiff, statSummary)
+    end
+
+    -- Build rich tooltip breakdown lines
+    local tooltipLines = {
+        string.format("|cff00ccffForeverBagSweep (%s)|r", specProfile.label),
+        string.format("|cffaaaaaaPriority: %s|r", specProfile.priority),
+    }
+
+    if status == "upgrade" then
+        table.insert(tooltipLines, string.format("|cff33ff66Upgrade (+%d%% vs %s)|r — %s", pctDiff, targetLabel, statSummary))
+    elseif status == "downgrade" then
+        table.insert(tooltipLines, string.format("|cffff7777Downgrade (%d%% vs %s)|r — %s", pctDiff, targetLabel, statSummary))
+    else
+        table.insert(tooltipLines, string.format("|cffffd100Sidegrade (%+d%% vs %s)|r — %s", pctDiff, targetLabel, statSummary))
+    end
+
+    if equippedBaseline and equippedBaseline.link then
+        local eqDiffPct = equippedBaseline.score > 0
+            and math.floor((((itemScore - equippedBaseline.score) / equippedBaseline.score) * 100) + 0.5) or 0
+        table.insert(tooltipLines, string.format("vs Equipped %s: %+d%%", equippedBaseline.link, eqDiffPct))
+    end
+    if bestSetBaseline and bestSetBaseline.link and (not equippedBaseline or bestSetBaseline.link ~= equippedBaseline.link) then
+        local setDiffPct = bestSetBaseline.score > 0
+            and math.floor((((itemScore - bestSetBaseline.score) / bestSetBaseline.score) * 100) + 0.5) or 0
+        table.insert(tooltipLines, string.format("vs Set '%s' %s: %+d%%", bestSetBaseline.setName, bestSetBaseline.link, setDiffPct))
+    end
+
+    return {
+        status = status,
+        pctDiff = pctDiff,
+        itemScore = itemScore,
+        baseScore = baseline.score,
+        comparedTo = targetLabel,
+        shortReason = shortReason,
+        specLabel = specProfile.label,
+        tooltipLines = tooltipLines,
+    }
+end

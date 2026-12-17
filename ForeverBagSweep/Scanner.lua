@@ -1,6 +1,7 @@
 local ADDON_NAME, ns = ...
 
 local Compat = ns.Compat
+local Evaluator = ns.Evaluator
 local Scanner = {}
 ns.Scanner = Scanner
 
@@ -148,6 +149,8 @@ end
 function Scanner.ScanBags()
     local db = ns.GetDB()
     local byBagSlot, byItemID = Scanner.BuildEquipmentSetIndex()
+    local specProfile = Evaluator and Evaluator.GetPlayerSpecProfile() or nil
+    local setSlotIndex = Evaluator and Evaluator.BuildEquipmentSetSlotIndex() or nil
     local playerLevel = UnitLevel and UnitLevel("player") or 60
 
     local results = {
@@ -155,6 +158,7 @@ function Scanner.ScanBags()
         unneededItems = {},
         setEquipment = {},
         boeItems = {},
+        specProfile = specProfile,
         keptCount = 0,
         totalSellEquipmentCopper = 0,
         totalUnneededCopper = 0,
@@ -246,6 +250,12 @@ function Scanner.ScanBags()
 
                     -- 5. Non-set Equippable Gear & Unbound BoE items
                     elseif equippable or isBoE then
+                        local eval = nil
+                        if equippable and Evaluator and specProfile then
+                            eval = Evaluator.EvaluateEquipment(entry, EQUIP_LOC_TO_SLOTS[equipLoc], specProfile, setSlotIndex)
+                            entry.eval = eval
+                        end
+
                         -- Track all unbound BoE items for the Mail BoE tab
                         if isBoE then
                             local boeEntry = {}
@@ -253,7 +263,11 @@ function Scanner.ScanBags()
                                 boeEntry[k] = v
                             end
                             local subtypeLabel = itemSubType or itemType or "Item"
-                            boeEntry.reason = "BoE " .. subtypeLabel .. " (Unbound — ready to mail)"
+                            if eval and eval.shortReason then
+                                boeEntry.reason = eval.shortReason
+                            else
+                                boeEntry.reason = "BoE " .. subtypeLabel .. " (Unbound — ready to mail)"
+                            end
                             table.insert(results.boeItems, boeEntry)
                             results.totalBoECopper = results.totalBoECopper + totalPrice
                         end
@@ -264,7 +278,9 @@ function Scanner.ScanBags()
 
                             if qualityAllowed and boeAllowed then
                                 local equippedIlvl = getEquippedSlotItemLevel(equipLoc)
-                                if quality == 0 then
+                                if eval and eval.shortReason then
+                                    entry.reason = eval.shortReason
+                                elseif quality == 0 then
                                     entry.reason = "Poor quality equipment"
                                 elseif equippedIlvl and detailedIlvl > 0 and detailedIlvl < equippedIlvl then
                                     entry.reason = string.format("Not in set (ilvl %d < %d equipped)", detailedIlvl, equippedIlvl)
