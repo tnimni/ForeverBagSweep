@@ -8,6 +8,7 @@ A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans you
 - **Unneeded Tab**: Lists grey/poor-quality junk, unsellable trash, optional outdated low-level consumables (15+ levels below your level), and any custom items you mark as junk.
 - **Mail BoE Tab**: Lists all unbound Bind-on-Equip (BoE) items in your bags with checkboxes to select which ones to mail. Includes recipient name autocomplete (recent recipients, your alts, friends, guildies, and Blizzard autocomplete), **Attach Only** to review before sending, and **Send Mail** with automatic 12-item batching.
 - **Gear Sets Tab (Protected)**: Automatically detects every piece of equipment belonging to any saved Equipment Manager set, shows which set(s) it belongs to, and **never** suggests or sells it.
+- **Open Anytime**: Click the draggable **Minimap button** (Left-Click to open/close, Right-Click for a chat scan), bind a key under **Options → Keybindings → AddOns → ForeverBagSweep**, or type `/fbs`.
 - **Keep List**: Click **Keep** on any row to permanently protect an item from sell suggestions.
 
 ## Installation
@@ -48,6 +49,10 @@ Pull the latest changes and copy the `ForeverBagSweep` folder over your existing
 
 ## Usage
 
+- **Open Anytime (Away from Vendor / Mailbox)**:
+  - **Minimap Button**: Left-Click the bag icon on your minimap to open or close the window (drag to reposition; toggle visibility via **Minimap Icon** checkbox or `/fbs minimap`). Right-Click to print a quick bag scan to chat.
+  - **Keybinding**: Bind any key under **Options → Keybindings → AddOns → ForeverBagSweep**.
+  - **Slash Command**: Type `/fbs` or `/bagsweep`.
 - **At a Vendor**: Opens automatically if sellable gear or junk is found (toggleable via **Auto Vendor**). Click **Sell** on individual items or **Sell Tab Items** to sell all suggested items in the current tab.
 - **At a Mailbox**: Opens automatically to the **Mail BoE** tab when you have unbound BoE items (toggleable via **Auto Mailbox**). Check the items you want to send, type a recipient name (with autocomplete), and click **Attach Only** or **Send Mail**.
 - **Hover Tooltips**: Hover over any row in the list to view the full WoW item tooltip.
@@ -61,6 +66,7 @@ Pull the latest changes and copy the `ForeverBagSweep` folder over your existing
 | `/fbs boe` or `/fbs mail` | Open the **Mail BoE** tab |
 | `/fbs mailto <name>` | Set the default recipient character for BoE mail |
 | `/fbs sets` | Open the protected **Gear Sets** tab |
+| `/fbs minimap` | Show or hide the minimap button |
 | `/fbs keep <itemLink or ID>` | Protect an item from sell suggestions |
 | `/fbs unkeep <itemLink or ID>` | Remove an item from the Keep list |
 | `/fbs junk <itemLink or ID>` | Mark an item as unneeded/junk |

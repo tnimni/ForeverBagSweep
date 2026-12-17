@@ -697,6 +697,9 @@ function UI.Refresh()
     mainFrame.consumablesCheck:SetChecked(db.includeOldConsumables)
     mainFrame.autoOpenCheck:SetChecked(db.autoOpenAtVendor)
     mainFrame.autoOpenMailCheck:SetChecked(db.autoOpenAtMailbox)
+    if mainFrame.minimapCheck then
+        mainFrame.minimapCheck:SetChecked(db.showMinimapButton)
+    end
 
     -- Retry once shortly if some items were not yet cached by the game client
     if results.uncachedCount > 0 and C_Timer and C_Timer.After then
@@ -1214,7 +1217,7 @@ function UI.Init()
     -- Options row
     local boeCheck = createCheckbox(
         f,
-        "Sell BoE Gear",
+        "Sell BoE",
         "When checked, unbound Bind-on-Equip gear (not in any set) is also listed in the Sell Gear tab.",
         function(val)
             ns.GetDB().includeBoE = val
@@ -1231,7 +1234,7 @@ function UI.Init()
             ns.GetDB().includeOldConsumables = val
         end
     )
-    consumablesCheck:SetPoint("LEFT", boeCheck, "RIGHT", 112, 0)
+    consumablesCheck:SetPoint("LEFT", boeCheck, "RIGHT", 76, 0)
     f.consumablesCheck = consumablesCheck
 
     local autoOpenCheck = createCheckbox(
@@ -1242,7 +1245,7 @@ function UI.Init()
             ns.GetDB().autoOpenAtVendor = val
         end
     )
-    autoOpenCheck:SetPoint("LEFT", consumablesCheck, "RIGHT", 122, 0)
+    autoOpenCheck:SetPoint("LEFT", consumablesCheck, "RIGHT", 118, 0)
     f.autoOpenCheck = autoOpenCheck
 
     local autoOpenMailCheck = createCheckbox(
@@ -1253,8 +1256,20 @@ function UI.Init()
             ns.GetDB().autoOpenAtMailbox = val
         end
     )
-    autoOpenMailCheck:SetPoint("LEFT", autoOpenCheck, "RIGHT", 104, 0)
+    autoOpenMailCheck:SetPoint("LEFT", autoOpenCheck, "RIGHT", 96, 0)
     f.autoOpenMailCheck = autoOpenMailCheck
+
+    local minimapCheck = createCheckbox(
+        f,
+        "Minimap Icon",
+        "Show a clickable button on the minimap so you can open ForeverBagSweep anytime.",
+        function(val)
+            ns.GetDB().showMinimapButton = val
+            UI.UpdateMinimapButton()
+        end
+    )
+    minimapCheck:SetPoint("LEFT", autoOpenMailCheck, "RIGHT", 102, 0)
+    f.minimapCheck = minimapCheck
 
     -- Footer bar
     local totalText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1300,4 +1315,111 @@ end
 
 function UI.IsShown()
     return mainFrame and mainFrame:IsShown() or false
+end
+
+-- Minimap button so players can open ForeverBagSweep anytime (even away from vendor/mailbox)
+local minimapBtn = nil
+
+local function positionMinimapButton(btn, angleDeg)
+    local rad = math.rad(angleDeg or 225)
+    local radius = 80
+    if Minimap and Minimap.GetWidth then
+        radius = (Minimap:GetWidth() / 2) + 8
+    end
+    local x = math.cos(rad) * radius
+    local y = math.sin(rad) * radius
+    btn:ClearAllPoints()
+    btn:SetPoint("CENTER", Minimap, "CENTER", x, y)
+end
+
+function UI.UpdateMinimapButton()
+    if not minimapBtn then
+        return
+    end
+    local db = ns.GetDB()
+    if db.showMinimapButton then
+        positionMinimapButton(minimapBtn, db.minimapAngle or 225)
+        minimapBtn:Show()
+    else
+        minimapBtn:Hide()
+    end
+end
+
+function UI.InitMinimapButton()
+    if minimapBtn or not Minimap then
+        UI.UpdateMinimapButton()
+        return minimapBtn
+    end
+
+    local btn = CreateFrame("Button", "ForeverBagSweepMinimapButton", Minimap)
+    btn:SetSize(31, 31)
+    btn:SetFrameStrata("MEDIUM")
+    btn:SetFrameLevel(8)
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    btn:RegisterForDrag("LeftButton")
+    btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(20, 20)
+    bg:SetPoint("CENTER", btn, "CENTER", 0, 0)
+
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_08")
+    icon:SetSize(18, 18)
+    icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    local border = btn:CreateTexture(nil, "OVERLAY")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, 0)
+
+    btn:SetScript("OnClick", function(_, mouseButton)
+        if mouseButton == "RightButton" then
+            if ns.PrintChatReport then
+                ns.PrintChatReport()
+            end
+        else
+            UI.Toggle()
+        end
+    end)
+
+    btn:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local scale = Minimap:GetEffectiveScale()
+            if mx and my and cx and cy and scale and scale > 0 then
+                local angle = math.deg(math.atan2((cy / scale) - my, (cx / scale) - mx))
+                ns.GetDB().minimapAngle = angle
+                positionMinimapButton(self, angle)
+            end
+        end)
+    end)
+
+    btn:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
+    end)
+
+    btn:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText("ForeverBagSweep", 0, 0.8, 1)
+            GameTooltip:AddLine("Left-Click: Open / Close window", 1, 1, 1)
+            GameTooltip:AddLine("Right-Click: Print bag scan to chat", 0.85, 0.85, 0.85)
+            GameTooltip:AddLine("Drag: Move around minimap", 0.7, 0.7, 0.7)
+            GameTooltip:Show()
+        end
+    end)
+
+    btn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+
+    minimapBtn = btn
+    UI.UpdateMinimapButton()
+    return btn
 end

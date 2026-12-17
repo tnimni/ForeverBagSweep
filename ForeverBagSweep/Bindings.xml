@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="FOREVERBAGSWEEP_TOGGLE" header="FOREVERBAGSWEEP" category="ADDONS">
+        ForeverBagSweep_Toggle()
+    </Binding>
+</Bindings>
