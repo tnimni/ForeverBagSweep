@@ -146,28 +146,80 @@ local function isConsumable(classID)
     return classID == consumableClass
 end
 
-local function isRecipe(classID)
-    local recipeClass = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
-    return classID == recipeClass
-end
+local RECIPE_NAME_PREFIXES = {
+    "^recipe:",
+    "^pattern:",
+    "^plans:",
+    "^schematic:",
+    "^formula:",
+    "^design:",
+    "^technique:",
+    "^manual:",
+}
 
-local function extractRecipeProfession(unusableReason, itemSubType, subClassID)
-    if unusableReason and unusableReason ~= "" then
-        local prof = unusableReason:match("^Requires%s+([%a%s]+)%s*%(")
-            or unusableReason:match("^Requires%s+([%a%s]+)$")
-        if prof then
-            prof = prof:match("^%s*(.-)%s*$")
-            local lower = string.lower(prof)
-            if prof ~= "" and lower ~= "level" and not lower:find("^level%s") then
-                return prof
+local function isRecipe(classID, itemType, itemName)
+    local recipeClass = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
+    if classID == recipeClass then
+        return true
+    end
+    if itemType and string.lower(itemType) == "recipe" then
+        return true
+    end
+    if itemName then
+        local lowerName = string.lower(itemName)
+        for _, prefix in ipairs(RECIPE_NAME_PREFIXES) do
+            if lowerName:find(prefix) then
+                return true
             end
         end
     end
-    -- subClassID 0 is generic "Book" (class skill books, not profession recipes)
-    if subClassID and subClassID ~= 0 and itemSubType and itemSubType ~= "" then
-        return itemSubType
+    return false
+end
+
+local function analyzeRecipeRedLines(redLines, itemSubType, subClassID)
+    local alreadyKnown = false
+    local wrongClass = false
+    local reqProf = nil
+    local reqProfHasNoSkillNum = false
+
+    for _, line in ipairs(redLines or {}) do
+        local lower = string.lower(line)
+        if lower:find("already known", 1, true) then
+            alreadyKnown = true
+        elseif lower:find("^classes:") or lower:find("^races:") then
+            wrongClass = true
+        else
+            -- Match "Requires <Profession> (225)" or "Requires <Profession>"
+            local profWithNum = line:match("^Requires%s+([%a%s%-']+)%s*%(")
+            local profOnly = (not profWithNum) and line:match("^Requires%s+([%a%s%-']+)$")
+            local prof = profWithNum or profOnly
+            if prof then
+                prof = prof:match("^%s*(.-)%s*$")
+                local pLower = string.lower(prof)
+                -- Ignore level and reputation requirements ("Requires Level 45", "Requires Honored...")
+                if prof ~= ""
+                    and pLower ~= "level"
+                    and not pLower:find("^level%s")
+                    and not pLower:find("reputation")
+                    and not pLower:find("honored")
+                    and not pLower:find("revered")
+                    and not pLower:find("exalted")
+                    and not pLower:find("friendly") then
+                    reqProf = prof
+                    if profOnly then
+                        reqProfHasNoSkillNum = true
+                    end
+                end
+            end
+        end
     end
-    return nil
+
+    -- Fallback to itemSubType when subClassID ~= 0 (0 = generic Book)
+    if not reqProf and subClassID and subClassID ~= 0 and itemSubType and itemSubType ~= "" then
+        reqProf = itemSubType
+    end
+
+    return alreadyKnown, wrongClass, reqProf, reqProfHasNoSkillNum
 end
 
 function Scanner.ScanBags()
@@ -225,7 +277,7 @@ function Scanner.ScanBags()
                     local setNames = byBagSlot[key] or (equippable and byItemID[itemID] or nil)
 
                     local isBoE = (bindType == 2) and (not isBound) -- LE_ITEM_BIND_ON_EQUIP == 2
-                    local isUnusable, unusableReason = Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
+                    local isUnusable, unusableReason, redLines = Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
 
                     local entry = {
                         bag = bagID,
@@ -325,21 +377,47 @@ function Scanner.ScanBags()
                             end
                         end
 
-                    -- 6. BoP recipes the player cannot learn (missing profession or already known)
-                    elseif isRecipe(classID) and ((bindType == 1) or isBound) then
-                        local reasonLower = string.lower(unusableReason or "")
-                        local alreadyKnown = reasonLower:find("already known", 1, true) ~= nil
-                        local reqProf = extractRecipeProfession(unusableReason, itemSubType, subClassID)
-                        local missingProf = (playerProfCount > 0) and reqProf and (not playerProfs[string.lower(reqProf)])
+                    -- 6. Recipes, Patterns, Plans, Schematics, Formulas, Manuals
+                    elseif isRecipe(classID, itemType, itemName) then
+                        local isBoP = (bindType == 1) or isBound
+                        local alreadyKnown, wrongClass, reqProf, reqProfHasNoSkillNum =
+                            analyzeRecipeRedLines(redLines, itemSubType, subClassID)
+                        local missingProf = false
+                        if reqProf then
+                            if playerProfCount > 0 then
+                                missingProf = not playerProfs[string.lower(reqProf)]
+                            elseif reqProfHasNoSkillNum then
+                                -- e.g. red "Requires Goblin Engineering" with no skill number means spec/prof is missing
+                                missingProf = true
+                            end
+                        end
 
-                        if alreadyKnown or missingProf then
+                        if alreadyKnown or wrongClass or missingProf then
+                            local bindTag = isBoP and "BoP" or "Tradeable"
                             if alreadyKnown then
-                                entry.reason = "BoP recipe — already known"
+                                entry.isUnusable = true
+                                entry.unusableReason = "Already known"
+                                entry.reason = bindTag .. " recipe — already known"
+                            elseif wrongClass then
+                                entry.isUnusable = true
+                                entry.reason = bindTag .. " manual — wrong class/race"
                             else
                                 entry.isUnusable = true
                                 entry.unusableReason = entry.unusableReason or ("Requires " .. reqProf)
-                                entry.reason = string.format("BoP recipe — missing profession (%s)", reqProf)
+                                entry.reason = string.format("%s recipe — missing %s", bindTag, reqProf)
                             end
+
+                            -- Unbound/tradeable recipes are also listed in Mail BoE so you can mail them to an alt
+                            if not isBoP then
+                                local mailCopy = {}
+                                for k, v in pairs(entry) do
+                                    mailCopy[k] = v
+                                end
+                                mailCopy.reason = entry.reason .. " (can mail)"
+                                table.insert(results.boeItems, mailCopy)
+                                results.totalBoECopper = results.totalBoECopper + totalPrice
+                            end
+
                             if unitPrice <= 0 then
                                 entry.reason = entry.reason .. " (No vendor value)"
                             end

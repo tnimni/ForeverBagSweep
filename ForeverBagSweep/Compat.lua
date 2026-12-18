@@ -194,7 +194,9 @@ local function isIgnoredRedLine(text)
     return false
 end
 
-function Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
+function Compat.GetBagItemRedLines(bagID, slot)
+    local redLines = {}
+
     -- 1. Modern WoW (10.x / Forever 1.60.1): C_TooltipInfo.GetBagItem
     if C_TooltipInfo and C_TooltipInfo.GetBagItem then
         local ok, data = pcall(C_TooltipInfo.GetBagItem, bagID, slot)
@@ -204,12 +206,12 @@ function Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
                 if line then
                     if line.leftText and line.leftColor and isRedColor(line.leftColor.r, line.leftColor.g, line.leftColor.b) then
                         if not isIgnoredRedLine(line.leftText) then
-                            return true, line.leftText
+                            table.insert(redLines, line.leftText)
                         end
                     end
                     if line.rightText and line.rightColor and isRedColor(line.rightColor.r, line.rightColor.g, line.rightColor.b) then
                         if not isIgnoredRedLine(line.rightText) then
-                            return true, line.rightText
+                            table.insert(redLines, line.rightText)
                         end
                     end
                 end
@@ -230,7 +232,7 @@ function Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
                 local text = leftFS:GetText()
                 local r, g, b = leftFS:GetTextColor()
                 if text and isRedColor(r, g, b) and not isIgnoredRedLine(text) then
-                    return true, text
+                    table.insert(redLines, text)
                 end
             end
             local rightFS = _G["ForeverBagSweepScanTooltipTextRight" .. i]
@@ -238,18 +240,28 @@ function Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
                 local text = rightFS:GetText()
                 local r, g, b = rightFS:GetTextColor()
                 if text and isRedColor(r, g, b) and not isIgnoredRedLine(text) then
-                    return true, text
+                    table.insert(redLines, text)
                 end
             end
         end
     end
 
-    -- 3. Direct level fallback if tooltip wasn't populated yet
-    if itemMinLevel and playerLevel and itemMinLevel > playerLevel then
-        return true, string.format("Requires Level %d", itemMinLevel)
+    return redLines
+end
+
+function Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
+    local redLines = Compat.GetBagItemRedLines(bagID, slot)
+    if #redLines > 0 then
+        return true, redLines[1], redLines
     end
 
-    return false, nil
+    -- Direct level fallback if tooltip wasn't populated yet
+    if itemMinLevel and playerLevel and itemMinLevel > playerLevel then
+        local lvlMsg = string.format("Requires Level %d", itemMinLevel)
+        return true, lvlMsg, { lvlMsg }
+    end
+
+    return false, nil, redLines
 end
 
 -- Returns a lowercase set of professions/skills known by the player, plus a count.
