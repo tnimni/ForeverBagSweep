@@ -146,11 +146,36 @@ local function isConsumable(classID)
     return classID == consumableClass
 end
 
+local function isRecipe(classID)
+    local recipeClass = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
+    return classID == recipeClass
+end
+
+local function extractRecipeProfession(unusableReason, itemSubType, subClassID)
+    if unusableReason and unusableReason ~= "" then
+        local prof = unusableReason:match("^Requires%s+([%a%s]+)%s*%(")
+            or unusableReason:match("^Requires%s+([%a%s]+)$")
+        if prof then
+            prof = prof:match("^%s*(.-)%s*$")
+            local lower = string.lower(prof)
+            if prof ~= "" and lower ~= "level" and not lower:find("^level%s") then
+                return prof
+            end
+        end
+    end
+    -- subClassID 0 is generic "Book" (class skill books, not profession recipes)
+    if subClassID and subClassID ~= 0 and itemSubType and itemSubType ~= "" then
+        return itemSubType
+    end
+    return nil
+end
+
 function Scanner.ScanBags()
     local db = ns.GetDB()
     local byBagSlot, byItemID = Scanner.BuildEquipmentSetIndex()
     local specProfile = Evaluator and Evaluator.GetPlayerSpecProfile() or nil
     local setSlotIndex = Evaluator and Evaluator.BuildEquipmentSetSlotIndex() or nil
+    local playerProfs, playerProfCount = Compat.GetPlayerProfessions()
     local playerLevel = UnitLevel and UnitLevel("player") or 60
 
     local results = {
@@ -300,7 +325,29 @@ function Scanner.ScanBags()
                             end
                         end
 
-                    -- 6. Poor-quality (Grey) non-equipment junk items
+                    -- 6. BoP recipes the player cannot learn (missing profession or already known)
+                    elseif isRecipe(classID) and ((bindType == 1) or isBound) then
+                        local reasonLower = string.lower(unusableReason or "")
+                        local alreadyKnown = reasonLower:find("already known", 1, true) ~= nil
+                        local reqProf = extractRecipeProfession(unusableReason, itemSubType, subClassID)
+                        local missingProf = (playerProfCount > 0) and reqProf and (not playerProfs[string.lower(reqProf)])
+
+                        if alreadyKnown or missingProf then
+                            if alreadyKnown then
+                                entry.reason = "BoP recipe — already known"
+                            else
+                                entry.isUnusable = true
+                                entry.unusableReason = entry.unusableReason or ("Requires " .. reqProf)
+                                entry.reason = string.format("BoP recipe — missing profession (%s)", reqProf)
+                            end
+                            if unitPrice <= 0 then
+                                entry.reason = entry.reason .. " (No vendor value)"
+                            end
+                            table.insert(results.unneededItems, entry)
+                            results.totalUnneededCopper = results.totalUnneededCopper + totalPrice
+                        end
+
+                    -- 7. Poor-quality (Grey) non-equipment junk items
                     elseif quality == 0 then
                         if unitPrice > 0 then
                             entry.reason = "Grey junk"

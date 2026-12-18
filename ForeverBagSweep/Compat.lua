@@ -252,6 +252,51 @@ function Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
     return false, nil
 end
 
+-- Returns a lowercase set of professions/skills known by the player, plus a count.
+-- Supports both modern GetProfessions() and Classic/Forever GetNumSkillLines().
+function Compat.GetPlayerProfessions()
+    local profs = {}
+    local count = 0
+
+    local function addProf(name)
+        if name and name ~= "" then
+            local key = string.lower(name:match("^%s*(.-)%s*$"))
+            if key ~= "" and not profs[key] then
+                profs[key] = true
+                count = count + 1
+            end
+        end
+    end
+
+    if GetProfessions and GetProfessionInfo then
+        local ok, p1, p2, p3, p4, p5, p6 = pcall(GetProfessions)
+        if ok then
+            for _, idx in ipairs({ p1, p2, p3, p4, p5, p6 }) do
+                if idx then
+                    local okInfo, name = pcall(GetProfessionInfo, idx)
+                    if okInfo and name then
+                        addProf(name)
+                    end
+                end
+            end
+        end
+    end
+
+    if GetNumSkillLines and GetSkillLineInfo then
+        local okNum, numSkills = pcall(GetNumSkillLines)
+        if okNum and numSkills and numSkills > 0 then
+            for i = 1, numSkills do
+                local okLine, skillName, isHeader = pcall(GetSkillLineInfo, i)
+                if okLine and skillName and not isHeader then
+                    addProf(skillName)
+                end
+            end
+        end
+    end
+
+    return profs, count
+end
+
 -- Money formatting helper
 function Compat.FormatMoney(copper)
     copper = tonumber(copper) or 0
