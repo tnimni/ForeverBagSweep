@@ -55,7 +55,7 @@ Pull the latest changes and copy the `ForeverBagSweep` folder over your existing
   - **Minimap Button**: Left-Click the bag icon on your minimap to open or close the window (drag to reposition; toggle visibility via **Minimap Icon** checkbox or `/fbs minimap`). Right-Click to print a quick bag scan to chat.
   - **Keybinding**: Bind any key under **Options → Keybindings → AddOns → ForeverBagSweep**.
   - **Slash Command**: Type `/fbs` or `/bagsweep`.
-- **At a Vendor**: Opens automatically if sellable gear or junk is found (toggleable via **Auto Vendor**). Click **Sell** on individual items or **Sell Tab Items** to sell all suggested items in the current tab.
+- **At a Vendor**: Opens automatically if sellable gear or junk is found (toggleable via **Auto Vendor**). Check individual items (or click **Select All**) and press **Sell Selected (N)** to sell only the chosen items, click **Sell** on a single row, or leave nothing checked and click **Sell All Tab** (which automatically skips detected upgrades).
 - **At a Mailbox**: Opens automatically to the **Mail BoE** tab when you have unbound BoE items (toggleable via **Auto Mailbox**). Check the items you want to send, type a recipient name (with autocomplete), and click **Attach Only** or **Send Mail**.
 - **Hover Tooltips**: Hover over any row in the list to view the full WoW item tooltip.
 

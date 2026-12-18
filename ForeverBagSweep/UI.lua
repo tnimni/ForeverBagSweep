@@ -15,6 +15,10 @@ local rowPool = {}
 local sellingInProgress = false
 local mailingInProgress = false
 local selectedBoE = {} -- [slotKey] = itemID
+local selectedForSale = {
+    sellEquipment = {},
+    unneededItems = {},
+}
 local pendingMailQueue = nil
 local pendingMailRecipient = nil
 local pendingMailSentTotal = 0
@@ -173,12 +177,39 @@ local function sellQueue(queue, index, soldCount, totalCopper)
     end
 end
 
+local function pruneSelectedForSale(tabKey, list)
+    local sel = selectedForSale[tabKey]
+    if not sel then
+        return
+    end
+    local valid = {}
+    for _, entry in ipairs(list or {}) do
+        if entry.totalPrice > 0 and sel[entry.slotKey] == entry.itemID then
+            valid[entry.slotKey] = entry.itemID
+        end
+    end
+    selectedForSale[tabKey] = valid
+end
+
+local function getSelectedForSaleEntries(tabKey, list)
+    local sel = selectedForSale[tabKey] or {}
+    local selected = {}
+    local totalCopper = 0
+    for _, entry in ipairs(list or {}) do
+        if entry.totalPrice > 0 and sel[entry.slotKey] == entry.itemID then
+            table.insert(selected, entry)
+            totalCopper = totalCopper + (entry.totalPrice or 0)
+        end
+    end
+    return selected, totalCopper
+end
+
 function UI.SellActiveTab()
     if sellingInProgress then
         return
     end
     if not ns.isAtMerchant then
-        ns.Print("Open a vendor window first to sell suggested items.")
+        ns.Print("Open a vendor window first to sell items.")
         return
     end
     if activeTab == "setEquipment" or activeTab == "boeItems" then
@@ -187,21 +218,35 @@ function UI.SellActiveTab()
 
     local results = Scanner.ScanBags()
     local list = results[activeTab] or {}
+    pruneSelectedForSale(activeTab, list)
+    local selected = getSelectedForSaleEntries(activeTab, list)
+
     local queue = {}
     local skippedUpgrades = 0
 
-    for _, entry in ipairs(list) do
-        if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
-            if entry.eval and entry.eval.status == "upgrade" then
-                skippedUpgrades = skippedUpgrades + 1
-            else
+    if #selected > 0 then
+        -- Sell explicitly selected items
+        for _, entry in ipairs(selected) do
+            if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
                 table.insert(queue, entry)
+                selectedForSale[activeTab][entry.slotKey] = nil
+            end
+        end
+    else
+        -- No items checked: sell all vendorable non-upgrade items in tab
+        for _, entry in ipairs(list) do
+            if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
+                if entry.eval and entry.eval.status == "upgrade" then
+                    skippedUpgrades = skippedUpgrades + 1
+                else
+                    table.insert(queue, entry)
+                end
             end
         end
     end
 
     if skippedUpgrades > 0 then
-        ns.Print(string.format("Skipped %d upgrade item(s) for safety (use the row Sell button to override).", skippedUpgrades))
+        ns.Print(string.format("Skipped %d upgrade item(s) for safety (check its box or use the row Sell button to override).", skippedUpgrades))
     end
 
     if #queue == 0 then
@@ -489,6 +534,8 @@ function UI.Refresh()
     local db = ns.GetDB()
     local results = Scanner.ScanBags()
     pruneSelectedBoE(results.boeItems)
+    pruneSelectedForSale("sellEquipment", results.sellEquipment)
+    pruneSelectedForSale("unneededItems", results.unneededItems)
     updateTabVisuals(results)
 
     -- Update vendor / mailbox status banner
@@ -515,9 +562,11 @@ function UI.Refresh()
         end
     end
 
-    -- Show/hide Mail Bar and adjust scroll container top anchor
+    -- Show/hide Mail Bar or Sell Selection Bar and adjust scroll container top anchor
+    local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems")
     if activeTab == "boeItems" then
         mainFrame.mailBar:Show()
+        mainFrame.sellBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -124)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
@@ -527,8 +576,15 @@ function UI.Refresh()
             mainFrame.recipientBox:SetText(db.mailRecipient or "")
             syncingRecipientText = false
         end
+    elseif isSellTab then
+        mainFrame.mailBar:Hide()
+        mainFrame.sellBar:Show()
+        mainFrame.listContainer:ClearAllPoints()
+        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
+        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
     else
         mainFrame.mailBar:Hide()
+        mainFrame.sellBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -86)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
@@ -571,6 +627,7 @@ function UI.Refresh()
 
             if activeTab == "boeItems" then
                 row.selectCheck:Show()
+                row.selectCheck:Enable()
                 row.selectCheck:SetChecked(selectedBoE[entry.slotKey] == entry.itemID)
                 row.selectCheck:SetScript("OnClick", function(self)
                     if self:GetChecked() then
@@ -580,6 +637,26 @@ function UI.Refresh()
                     end
                     UI.Refresh()
                 end)
+                row.icon:ClearAllPoints()
+                row.icon:SetPoint("LEFT", row, "LEFT", 30, 0)
+                row.nameText:SetWidth(275)
+                row.reasonText:SetWidth(275)
+            elseif isSellTab then
+                if entry.totalPrice > 0 then
+                    row.selectCheck:Show()
+                    row.selectCheck:Enable()
+                    row.selectCheck:SetChecked(selectedForSale[activeTab][entry.slotKey] == entry.itemID)
+                    row.selectCheck:SetScript("OnClick", function(self)
+                        if self:GetChecked() then
+                            selectedForSale[activeTab][entry.slotKey] = entry.itemID
+                        else
+                            selectedForSale[activeTab][entry.slotKey] = nil
+                        end
+                        UI.Refresh()
+                    end)
+                else
+                    row.selectCheck:Hide()
+                end
                 row.icon:ClearAllPoints()
                 row.icon:SetPoint("LEFT", row, "LEFT", 30, 0)
                 row.nameText:SetWidth(275)
@@ -758,11 +835,27 @@ function UI.Refresh()
             mainFrame.sellAllBtn:SetText("Protected")
             mainFrame.sellAllBtn:Disable()
         else
-            mainFrame.sellAllBtn:SetText("Sell Tab Items")
-            if ns.isAtMerchant and tabCopper > 0 and not sellingInProgress then
-                mainFrame.sellAllBtn:Enable()
+            local selected, selectedCopper = getSelectedForSaleEntries(activeTab, list)
+            if #selected > 0 then
+                mainFrame.sellSelText:SetText(string.format(
+                    "|cff00ccffSelected:|r %d item(s)  (%s)",
+                    #selected,
+                    Compat.FormatMoney(selectedCopper)
+                ))
+                mainFrame.sellAllBtn:SetText(string.format("Sell Selected (%d)", #selected))
+                if ns.isAtMerchant and not sellingInProgress then
+                    mainFrame.sellAllBtn:Enable()
+                else
+                    mainFrame.sellAllBtn:Disable()
+                end
             else
-                mainFrame.sellAllBtn:Disable()
+                mainFrame.sellSelText:SetText("|cff999999Check items to multi-sell, or click Sell All Tab|r")
+                mainFrame.sellAllBtn:SetText("Sell All Tab")
+                if ns.isAtMerchant and tabCopper > 0 and not sellingInProgress then
+                    mainFrame.sellAllBtn:Enable()
+                else
+                    mainFrame.sellAllBtn:Disable()
+                end
             end
         end
     end
@@ -1274,6 +1367,50 @@ function UI.Init()
     attachMailBtn:SetScript("OnClick", UI.AttachSelectedBoE)
     f.attachMailBtn = attachMailBtn
 
+    -- Sell Selection Bar (visible on Sell Gear and Unneeded tabs)
+    local sellBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    sellBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
+    sellBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
+    sellBar:SetHeight(32)
+    createBackdrop(sellBar, 0.75)
+    sellBar:Hide()
+    f.sellBar = sellBar
+
+    local sellSelectAllBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
+    sellSelectAllBtn:SetSize(74, 22)
+    sellSelectAllBtn:SetPoint("LEFT", sellBar, "LEFT", 8, 0)
+    sellSelectAllBtn:SetText("Select All")
+    sellSelectAllBtn:SetScript("OnClick", function()
+        if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" then
+            return
+        end
+        local results = Scanner.ScanBags()
+        local list = results[activeTab] or {}
+        for _, entry in ipairs(list) do
+            if entry.totalPrice > 0 and not (entry.eval and entry.eval.status == "upgrade") then
+                selectedForSale[activeTab][entry.slotKey] = entry.itemID
+            end
+        end
+        UI.Refresh()
+    end)
+
+    local sellClearBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
+    sellClearBtn:SetSize(54, 22)
+    sellClearBtn:SetPoint("LEFT", sellSelectAllBtn, "RIGHT", 6, 0)
+    sellClearBtn:SetText("Clear")
+    sellClearBtn:SetScript("OnClick", function()
+        if selectedForSale[activeTab] then
+            selectedForSale[activeTab] = {}
+        end
+        UI.Refresh()
+    end)
+
+    local sellSelText = sellBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sellSelText:SetPoint("LEFT", sellClearBtn, "RIGHT", 12, 0)
+    sellSelText:SetPoint("RIGHT", sellBar, "RIGHT", -10, 0)
+    sellSelText:SetJustifyH("LEFT")
+    f.sellSelText = sellSelText
+
     -- Scroll container box
     local listContainer = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
     listContainer:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -70)
@@ -1359,9 +1496,9 @@ function UI.Init()
     f.totalText = totalText
 
     local sellAllBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    sellAllBtn:SetSize(115, 24)
+    sellAllBtn:SetSize(128, 24)
     sellAllBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 14)
-    sellAllBtn:SetText("Sell Tab Items")
+    sellAllBtn:SetText("Sell All Tab")
     sellAllBtn:SetScript("OnClick", UI.SellActiveTab)
     f.sellAllBtn = sellAllBtn
 
