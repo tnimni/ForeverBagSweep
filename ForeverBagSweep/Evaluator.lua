@@ -423,7 +423,156 @@ function Evaluator.SetManualSpecOverride(specName)
     end
 end
 
--- Detect player's class and active talent spec (supports manual override, Classic GetTalentTabInfo, and Modern GetSpecialization)
+-- Standard left-to-right 3-tree talent order per class (used by C_Traits & Classic trees)
+local CLASS_TREE_NAMES = {
+    WARRIOR     = { "Arms", "Fury", "Protection" },
+    PALADIN     = { "Holy", "Protection", "Retribution" },
+    HUNTER      = { "Beast Mastery", "Marksmanship", "Survival" },
+    ROGUE       = { "Assassination", "Combat", "Subtlety" },
+    PRIEST      = { "Discipline", "Holy", "Shadow" },
+    SHAMAN      = { "Elemental", "Enhancement", "Restoration" },
+    MAGE        = { "Arcane", "Fire", "Frost" },
+    WARLOCK     = { "Affliction", "Demonology", "Destruction" },
+    DRUID       = { "Balance", "Feral DPS", "Restoration" },
+    DEATHKNIGHT = { "Blood", "Frost", "Unholy" },
+    MONK        = { "Brewmaster", "Mistweaver", "Windwalker" },
+    DEMONHUNTER = { "Havoc", "Vengeance" },
+    EVOKER      = { "Devastation", "Preservation", "Augmentation" },
+}
+
+local DEFAULT_SPEC_NAME = {
+    WARRIOR     = "Arms",
+    PALADIN     = "Retribution",
+    HUNTER      = "Beast Mastery",
+    ROGUE       = "Combat",
+    PRIEST      = "Shadow",
+    SHAMAN      = "Enhancement",
+    MAGE        = "Frost",
+    WARLOCK     = "Affliction",
+    DRUID       = "Feral DPS",
+    DEATHKNIGHT = "Frost",
+    MONK        = "Windwalker",
+    DEMONHUNTER = "Havoc",
+    EVOKER      = "Devastation",
+}
+
+-- Detect active spec from WoW Forever / Retail C_Traits + C_ClassTalents
+local function detectSpecFromCTraits(classFile, lowerClass)
+    if not C_ClassTalents or not C_ClassTalents.GetActiveConfigID
+        or not C_Traits or not C_Traits.GetConfigInfo or not C_Traits.GetTreeNodes or not C_Traits.GetNodeInfo then
+        return nil
+    end
+
+    local okCfgID, configID = pcall(C_ClassTalents.GetActiveConfigID)
+    if not okCfgID or not configID then
+        return nil
+    end
+
+    local okCfg, configInfo = pcall(C_Traits.GetConfigInfo, configID)
+    if not okCfg or not configInfo or not configInfo.treeIDs or #configInfo.treeIDs == 0 then
+        return nil
+    end
+
+    local treeNames = CLASS_TREE_NAMES[classFile] or {}
+    local subTreePoints = {}
+    local treeIndexPoints = {}
+    local colPoints = { 0, 0, 0 }
+
+    for treeIdx, treeID in ipairs(configInfo.treeIDs) do
+        local okNodes, nodeIDs = pcall(C_Traits.GetTreeNodes, treeID)
+        if okNodes and type(nodeIDs) == "table" and #nodeIDs > 0 then
+            -- First pass: collect nodeInfos and horizontal bounds (posX) for 3-column layout fallback
+            local minX, maxX = nil, nil
+            local purchasedNodes = {}
+
+            for _, nodeID in ipairs(nodeIDs) do
+                local okNode, nodeInfo = pcall(C_Traits.GetNodeInfo, configID, nodeID)
+                if okNode and nodeInfo then
+                    if nodeInfo.posX then
+                        if not minX or nodeInfo.posX < minX then minX = nodeInfo.posX end
+                        if not maxX or nodeInfo.posX > maxX then maxX = nodeInfo.posX end
+                    end
+                    local ranks = nodeInfo.ranksPurchased or nodeInfo.currentRank or nodeInfo.activeRank or 0
+                    if ranks > 0 then
+                        table.insert(purchasedNodes, { info = nodeInfo, ranks = ranks })
+                    end
+                end
+            end
+
+            local spanX = (minX and maxX and (maxX > minX)) and (maxX - minX) or nil
+
+            for _, item in ipairs(purchasedNodes) do
+                local nodeInfo = item.info
+                local ranks = item.ranks
+
+                -- Track per-treeID points
+                treeIndexPoints[treeIdx] = (treeIndexPoints[treeIdx] or 0) + ranks
+
+                -- Track per-subTreeID points (if subTreeID is populated)
+                if nodeInfo.subTreeID and nodeInfo.subTreeID > 0 then
+                    subTreePoints[nodeInfo.subTreeID] = (subTreePoints[nodeInfo.subTreeID] or 0) + ranks
+                end
+
+                -- Track per-column (Left/Mid/Right third by posX) for single-tree 3-column Classic layouts
+                if spanX and nodeInfo.posX then
+                    local rel = (nodeInfo.posX - minX) / spanX
+                    local col = (rel < 0.34) and 1 or ((rel < 0.67) and 2 or 3)
+                    colPoints[col] = colPoints[col] + ranks
+                end
+            end
+        end
+    end
+
+    -- 1. Prefer subTreeID with the most points if C_Traits.GetSubTreeInfo yields a valid spec name
+    if C_Traits.GetSubTreeInfo then
+        local bestSubName, bestSubPts = nil, 0
+        for subTreeID, pts in pairs(subTreePoints) do
+            if pts > bestSubPts then
+                local okSub, subInfo = pcall(C_Traits.GetSubTreeInfo, configID, subTreeID)
+                if okSub and subInfo and subInfo.name and subInfo.name ~= "" then
+                    local ln = string.lower(subInfo.name)
+                    if ln ~= lowerClass and ln ~= "initial" then
+                        bestSubPts = pts
+                        bestSubName = subInfo.name
+                    end
+                end
+            end
+        end
+        if bestSubName and bestSubPts > 0 then
+            return bestSubName, bestSubPts
+        end
+    end
+
+    -- 2. If config has 3+ separate treeIDs (one per Classic tree), pick the treeIndex with the most points
+    if #configInfo.treeIDs >= 3 then
+        local bestIdx, bestPts = nil, 0
+        for idx, pts in pairs(treeIndexPoints) do
+            if pts > bestPts and treeNames[idx] then
+                bestPts = pts
+                bestIdx = idx
+            end
+        end
+        if bestIdx and bestPts > 0 then
+            return treeNames[bestIdx], bestPts
+        end
+    end
+
+    -- 3. Single-tree 3-column layout (posX thirds -> Tree 1 / Tree 2 / Tree 3)
+    local bestCol, bestColPts = nil, 0
+    for col = 1, 3 do
+        if colPoints[col] > bestColPts and treeNames[col] then
+            bestColPts = colPoints[col]
+            bestCol = col
+        end
+    end
+    if bestCol and bestColPts > 0 then
+        return treeNames[bestCol], bestColPts
+    end
+
+    return nil, 0
+end
+
+-- Detect player's class and active talent spec (supports manual override, C_Traits, Classic GetTalentTabInfo, and Modern GetSpecialization)
 function Evaluator.GetPlayerSpecProfile()
     local classDisplay, classFile = "Adventurer", "WARRIOR"
     if UnitClass then
@@ -459,8 +608,11 @@ function Evaluator.GetPlayerSpecProfile()
     local role = nil
     local lowerClass = string.lower(classDisplay)
 
-    -- 1. Classic / Forever Talent Tree API (GetTalentTabInfo) — check first when talent trees exist
-    if GetNumTalentTabs and GetTalentTabInfo then
+    -- 1. WoW Forever / Retail C_Traits + C_ClassTalents detection
+    specName = detectSpecFromCTraits(classFile, lowerClass)
+
+    -- 2. Classic Talent Tree API (GetTalentTabInfo) fallback
+    if not specName and GetNumTalentTabs and GetTalentTabInfo then
         local okNum, numTabs = pcall(GetNumTalentTabs)
         if okNum and numTabs and numTabs > 0 then
             local bestName = nil
@@ -470,11 +622,9 @@ function Evaluator.GetPlayerSpecProfile()
                 if okTab then
                     local tabName, pointsSpent
                     if type(r1) == "string" then
-                        -- Classic Era / Vanilla layout: name, icon, pointsSpent
                         tabName = r1
                         pointsSpent = tonumber(r3) or 0
                     elseif type(r2) == "string" then
-                        -- Cataclysm / Wrath layout: id, name, description, icon, pointsSpent
                         tabName = r2
                         pointsSpent = tonumber(r5) or 0
                     end
@@ -490,7 +640,7 @@ function Evaluator.GetPlayerSpecProfile()
         end
     end
 
-    -- 2. Modern Specialization API (ignoring "Initial" / class-name placeholder specs like "Druid")
+    -- 3. Modern Specialization API (ignoring "Initial" / class-name placeholder specs like "Druid")
     if not specName then
         local getSpec = (C_SpecializationInfo and C_SpecializationInfo.GetSpecialization) or GetSpecialization
         local getSpecInfo = (C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo) or GetSpecializationInfo
@@ -512,6 +662,16 @@ function Evaluator.GetPlayerSpecProfile()
     local profileKey = nil
     if specName then
         profileKey = classMap[string.lower(specName)]
+        -- Match "Feral DPS" / "Feral Tank" / "Blood (Tank)" cleanly against choices too
+        if not profileKey then
+            local lowerSpec = string.lower(specName)
+            for _, c in ipairs(choices) do
+                if string.lower(c.name) == lowerSpec then
+                    profileKey = c.profile
+                    break
+                end
+            end
+        end
     end
     if not profileKey and role then
         if role == "TANK" then
@@ -524,17 +684,16 @@ function Evaluator.GetPlayerSpecProfile()
     profileKey = profileKey or classMap.default or "MELEE_STR"
 
     local profile = PROFILES[profileKey] or PROFILES.MELEE_STR
-    local label
-    if specName and string.lower(specName) ~= lowerClass then
-        label = specName .. " " .. classDisplay
-    else
-        label = classDisplay .. " (Auto)"
+    local detectedSpec = specName
+    if not detectedSpec or string.lower(detectedSpec) == lowerClass then
+        detectedSpec = DEFAULT_SPEC_NAME[classFile] or "DPS"
     end
+    local label = detectedSpec .. " " .. classDisplay
 
     return {
         classDisplay = classDisplay,
         classFile = classFile,
-        specName = specName,
+        specName = detectedSpec,
         isManual = false,
         label = label,
         priority = profile.priority,

@@ -358,6 +358,7 @@ eventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_TALENT_UPDATE")
 pcall(eventFrame.RegisterEvent, eventFrame, "ACTIVE_TALENT_GROUP_CHANGED")
 pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_SPECIALIZATION_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "TRAIT_CONFIG_UPDATED")
 
 eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
@@ -420,7 +421,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         or event == "PLAYER_EQUIPMENT_CHANGED"
         or event == "PLAYER_TALENT_UPDATE"
         or event == "ACTIVE_TALENT_GROUP_CHANGED"
-        or event == "PLAYER_SPECIALIZATION_CHANGED" then
+        or event == "PLAYER_SPECIALIZATION_CHANGED"
+        or event == "TRAIT_CONFIG_UPDATED" then
         if UI.IsShown() then
             UI.Refresh()
         end
