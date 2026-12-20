@@ -550,14 +550,13 @@ function UI.Refresh()
     end
 
     -- Update detected class/talent spec & stat priority line
-    if mainFrame.specText then
+    if mainFrame.specBtn and mainFrame.specText then
         if results.specProfile then
-            mainFrame.specText:SetText(string.format(
-                "|cff00ccffSpec:|r %s   |cff888888(|r%s|cff888888)|r",
-                results.specProfile.label,
-                results.specProfile.priority
-            ))
+            local modeSuffix = results.specProfile.isManual and " *" or ""
+            mainFrame.specBtn:SetText(results.specProfile.label .. modeSuffix .. " v")
+            mainFrame.specText:SetText("|cffaaaaaaPriority:|r " .. results.specProfile.priority)
         else
+            mainFrame.specBtn:SetText("Spec: Auto v")
             mainFrame.specText:SetText("")
         end
     end
@@ -936,8 +935,17 @@ function UI.Init()
     statusText:SetPoint("LEFT", title, "RIGHT", 12, 0)
     f.statusText = statusText
 
+    local specBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    specBtn:SetSize(165, 20)
+    specBtn:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
+    specBtn:SetText("Spec: Auto v")
+    specBtn:SetScript("OnClick", function(self)
+        UI.ToggleSpecMenu(self)
+    end)
+    f.specBtn = specBtn
+
     local specText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    specText:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+    specText:SetPoint("LEFT", specBtn, "RIGHT", 10, 0)
     specText:SetPoint("RIGHT", f, "RIGHT", -32, 0)
     specText:SetJustifyH("LEFT")
     specText:SetWordWrap(false)
@@ -1329,6 +1337,9 @@ function UI.Init()
     end)
     f:HookScript("OnHide", function()
         acDropdown:Hide()
+        if UI.HideSpecMenu then
+            UI.HideSpecMenu()
+        end
     end)
     mailBar:HookScript("OnHide", function()
         acDropdown:Hide()
@@ -1551,6 +1562,127 @@ end
 
 function UI.IsShown()
     return mainFrame and mainFrame:IsShown() or false
+end
+
+-- Reusable Spec Selector dropdown (used in both ForeverBagSweep main window and Character View)
+local specMenuFrame = nil
+local specMenuButtons = {}
+local specMenuAnchor = nil
+
+local function hideSpecMenu()
+    if specMenuFrame then
+        specMenuFrame:Hide()
+    end
+    specMenuAnchor = nil
+end
+
+UI.HideSpecMenu = hideSpecMenu
+
+function UI.ToggleSpecMenu(anchorFrame)
+    if not ns.Evaluator then
+        return
+    end
+
+    if specMenuFrame and specMenuFrame:IsShown() and specMenuAnchor == anchorFrame then
+        hideSpecMenu()
+        return
+    end
+
+    if not specMenuFrame then
+        local m = CreateFrame("Frame", "ForeverBagSweepSpecMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        m:SetFrameStrata("TOOLTIP")
+        m:SetWidth(275)
+        m:SetClampedToScreen(true)
+        m:EnableMouse(true)
+        createBackdrop(m, 0.97)
+        m:Hide()
+        specMenuFrame = m
+    end
+
+    local choices = ns.Evaluator.GetClassSpecChoices()
+    local currentManual = ns.Evaluator.GetManualSpecOverride()
+    local items = {
+        { name = nil, label = "Auto-Detect (from Talents)", priority = "Uses your active talent tree" },
+    }
+    for _, c in ipairs(choices) do
+        table.insert(items, {
+            name = c.name,
+            label = c.name,
+            priority = c.priority,
+        })
+    end
+
+    for i = 1, #specMenuButtons do
+        specMenuButtons[i]:Hide()
+    end
+
+    local rowH = 30
+    for i, item in ipairs(items) do
+        local btn = specMenuButtons[i]
+        if not btn then
+            btn = CreateFrame("Button", nil, specMenuFrame)
+            btn:SetHeight(rowH)
+
+            local sel = btn:CreateTexture(nil, "BACKGROUND")
+            sel:SetAllPoints(btn)
+            sel:SetColorTexture(0.15, 0.45, 0.65, 0.45)
+            sel:Hide()
+            btn.sel = sel
+
+            local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints(btn)
+            hl:SetColorTexture(1, 1, 1, 0.12)
+
+            local titleFS = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            titleFS:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -3)
+            titleFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+            titleFS:SetJustifyH("LEFT")
+            btn.titleFS = titleFS
+
+            local subFS = btn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            subFS:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 8, 3)
+            subFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+            subFS:SetJustifyH("LEFT")
+            subFS:SetWordWrap(false)
+            btn.subFS = subFS
+
+            specMenuButtons[i] = btn
+        end
+
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", specMenuFrame, "TOPLEFT", 6, -6 - (i - 1) * rowH)
+        btn:SetPoint("TOPRIGHT", specMenuFrame, "TOPRIGHT", -6, -6 - (i - 1) * rowH)
+
+        local isSelected = (item.name == nil and not currentManual)
+            or (item.name and currentManual and string.lower(item.name) == string.lower(currentManual))
+
+        btn.titleFS:SetText((isSelected and "|cff33ff66* " or "") .. item.label .. (isSelected and "|r" or ""))
+        btn.subFS:SetText(item.priority or "")
+        if isSelected then
+            btn.sel:Show()
+        else
+            btn.sel:Hide()
+        end
+
+        btn:SetScript("OnClick", function()
+            ns.Evaluator.SetManualSpecOverride(item.name)
+            hideSpecMenu()
+            local profile = ns.Evaluator.GetPlayerSpecProfile()
+            ns.Print(string.format("Spec set to |cff00ccff%s|r (%s).", profile.label, profile.priority))
+            UI.Refresh()
+            if ns.CharacterSlots then
+                ns.CharacterSlots.Refresh()
+            end
+        end)
+
+        btn:Show()
+    end
+
+    specMenuFrame:SetHeight(12 + #items * rowH)
+    specMenuFrame:ClearAllPoints()
+    specMenuFrame:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", 0, -2)
+    specMenuAnchor = anchorFrame
+    specMenuFrame:Show()
 end
 
 -- Minimap button so players can open ForeverBagSweep anytime (even away from vendor/mailbox)

@@ -29,6 +29,7 @@ local DEFAULTS = {
     junkItems = {},
     recentRecipients = {},
     knownCharacters = {},
+    specOverrides = {},
 }
 
 function ns.RememberRecipient(name)
@@ -185,6 +186,7 @@ local function printHelp()
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
     ns.Print("  /fbs minimap — Show or hide the minimap button")
     ns.Print("  /fbs charslots — Toggle Character View slot equip options")
+    ns.Print("  /fbs spec <name|auto> — Manually set your spec (or 'auto' for talents)")
     ns.Print("  /fbs keep <itemLink or ID> — Protect an item from being suggested to sell")
     ns.Print("  /fbs unkeep <itemLink or ID> — Remove an item from Keep list")
     ns.Print("  /fbs junk <itemLink or ID> — Mark an item as unneeded/junk")
@@ -233,6 +235,46 @@ local function handleSlashCommand(msg)
         end
         ns.Print("Character View slot equip options " .. (db.showCharacterSlotOptions and "enabled." or "disabled."))
         UI.Refresh()
+    elseif cmd == "spec" then
+        local arg = (rest or ""):match("^%s*(.-)%s*$")
+        local choices = ns.Evaluator and ns.Evaluator.GetClassSpecChoices() or {}
+        if arg == "" then
+            local names = { "auto" }
+            for _, c in ipairs(choices) do
+                table.insert(names, c.name)
+            end
+            local cur = ns.Evaluator.GetPlayerSpecProfile()
+            ns.Print("Current spec: |cff00ccff" .. cur.label .. "|r (" .. cur.priority .. ")")
+            ns.Print("Usage: /fbs spec <" .. table.concat(names, " | ") .. ">")
+            return
+        end
+        if string.lower(arg) == "auto" then
+            ns.Evaluator.SetManualSpecOverride(nil)
+        else
+            local matched = nil
+            local lowerArg = string.lower(arg)
+            for _, c in ipairs(choices) do
+                if string.lower(c.name) == lowerArg or string.lower(c.name):find(lowerArg, 1, true) then
+                    matched = c.name
+                    break
+                end
+            end
+            if not matched then
+                local names = { "auto" }
+                for _, c in ipairs(choices) do
+                    table.insert(names, c.name)
+                end
+                ns.Print("Unknown spec '" .. arg .. "'. Options: " .. table.concat(names, ", "))
+                return
+            end
+            ns.Evaluator.SetManualSpecOverride(matched)
+        end
+        local profile = ns.Evaluator.GetPlayerSpecProfile()
+        ns.Print(string.format("Spec set to |cff00ccff%s|r (%s).", profile.label, profile.priority))
+        UI.Refresh()
+        if ns.CharacterSlots then
+            ns.CharacterSlots.Refresh()
+        end
     elseif cmd == "keep" then
         local itemID = parseItemID(rest)
         if not itemID then

@@ -58,6 +58,7 @@ local slotBadges = {}
 local slotOptionsCache = {} -- [invSlot] = { entry, ... }
 local flyoutFrame = nil
 local flyoutRows = {}
+local charSpecBar = nil
 local activeHoverSlot = nil
 local hideTimerToken = 0
 
@@ -345,7 +346,17 @@ local function showFlyoutForSlot(slotDef, slotBtn)
     activeHoverSlot = slotDef
 
     local f = ensureFlyoutFrame()
-    f.header:SetText(string.format("|cff00ccff%s|r — %d option(s) in bags (click to equip)", slotDef.label, #options))
+    local specProfile = Evaluator and Evaluator.GetPlayerSpecProfile() or nil
+    if specProfile then
+        f.header:SetText(string.format(
+            "|cff00ccff%s|r — %d option(s)  |cffaaaaaa(%s)|r",
+            slotDef.label,
+            #options,
+            specProfile.label
+        ))
+    else
+        f.header:SetText(string.format("|cff00ccff%s|r — %d option(s) in bags (click to equip)", slotDef.label, #options))
+    end
 
     local shownCount = math.min(#options, MAX_VISIBLE_ROWS)
     for i = 1, #flyoutRows do
@@ -411,6 +422,43 @@ local function showFlyoutForSlot(slotDef, slotBtn)
     f:Show()
 end
 
+local function ensureCharSpecBar()
+    if charSpecBar or not CharacterFrame then
+        return charSpecBar
+    end
+
+    local bar = CreateFrame("Frame", "ForeverBagSweepCharSpecBar", CharacterFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    bar:SetPoint("TOPLEFT", CharacterFrame, "BOTTOMLEFT", 0, -2)
+    bar:SetPoint("TOPRIGHT", CharacterFrame, "BOTTOMRIGHT", 0, -2)
+    bar:SetHeight(42)
+    createBackdrop(bar, 0.94)
+
+    local specBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    specBtn:SetSize(150, 20)
+    specBtn:SetPoint("TOPLEFT", bar, "TOPLEFT", 8, -6)
+    specBtn:SetText("Spec: Auto v")
+    specBtn:SetScript("OnClick", function(self)
+        if ns.UI and ns.UI.ToggleSpecMenu then
+            ns.UI.ToggleSpecMenu(self)
+        end
+    end)
+    bar.specBtn = specBtn
+
+    local titleLabel = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    titleLabel:SetPoint("LEFT", specBtn, "RIGHT", 8, 0)
+    titleLabel:SetText("|cff00ccffForeverBagSweep|r")
+
+    local prioText = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    prioText:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 10, 6)
+    prioText:SetPoint("RIGHT", bar, "RIGHT", -10, 0)
+    prioText:SetJustifyH("LEFT")
+    prioText:SetWordWrap(false)
+    bar.prioText = prioText
+
+    charSpecBar = bar
+    return bar
+end
+
 function CharacterSlots.Refresh()
     if not initialized then
         return
@@ -423,8 +471,26 @@ function CharacterSlots.Refresh()
         if flyoutFrame then
             flyoutFrame:Hide()
         end
+        if charSpecBar then
+            charSpecBar:Hide()
+        end
         activeHoverSlot = nil
         return
+    end
+
+    -- Show & update the Spec + Stat Priority bar underneath CharacterFrame
+    local bar = ensureCharSpecBar()
+    if bar then
+        local specProfile = Evaluator and Evaluator.GetPlayerSpecProfile() or nil
+        if specProfile then
+            local modeSuffix = specProfile.isManual and " *" or ""
+            bar.specBtn:SetText(specProfile.label .. modeSuffix .. " v")
+            bar.prioText:SetText("|cffaaaaaaStat Priority:|r " .. specProfile.priority)
+        else
+            bar.specBtn:SetText("Spec: Auto v")
+            bar.prioText:SetText("")
+        end
+        bar:Show()
     end
 
     local bySlot = scanOptionsBySlot()
@@ -509,6 +575,9 @@ function CharacterSlots.Init()
     CharacterFrame:HookScript("OnHide", function()
         if flyoutFrame then
             flyoutFrame:Hide()
+        end
+        if ns.UI and ns.UI.HideSpecMenu then
+            ns.UI.HideSpecMenu()
         end
         activeHoverSlot = nil
     end)

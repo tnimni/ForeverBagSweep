@@ -308,34 +308,159 @@ local SPEC_PROFILE_MAP = {
     },
 }
 
--- Detect player's class and active talent spec (supports both Modern GetSpecialization and Classic GetTalentTabInfo)
+-- Ordered manual spec choices per class (shown in the Spec dropdown)
+local CLASS_SPEC_CHOICES = {
+    WARRIOR = {
+        { name = "Arms",       profile = "MELEE_STR" },
+        { name = "Fury",       profile = "MELEE_STR" },
+        { name = "Protection", profile = "TANK_STR" },
+    },
+    PALADIN = {
+        { name = "Holy",        profile = "HEALER" },
+        { name = "Protection",  profile = "TANK_PALADIN" },
+        { name = "Retribution", profile = "MELEE_STR" },
+    },
+    HUNTER = {
+        { name = "Beast Mastery", profile = "RANGED_AGI" },
+        { name = "Marksmanship",  profile = "RANGED_AGI" },
+        { name = "Survival",      profile = "RANGED_AGI" },
+    },
+    ROGUE = {
+        { name = "Assassination", profile = "MELEE_AGI" },
+        { name = "Combat",        profile = "MELEE_AGI" },
+        { name = "Subtlety",      profile = "MELEE_AGI" },
+    },
+    PRIEST = {
+        { name = "Discipline", profile = "HEALER" },
+        { name = "Holy",       profile = "HEALER" },
+        { name = "Shadow",     profile = "CASTER_DPS" },
+    },
+    SHAMAN = {
+        { name = "Elemental",   profile = "CASTER_DPS" },
+        { name = "Enhancement", profile = "ENHANCE_SHAMAN" },
+        { name = "Restoration", profile = "HEALER" },
+    },
+    MAGE = {
+        { name = "Arcane", profile = "CASTER_DPS" },
+        { name = "Fire",   profile = "CASTER_DPS" },
+        { name = "Frost",  profile = "CASTER_DPS" },
+    },
+    WARLOCK = {
+        { name = "Affliction",  profile = "CASTER_DPS" },
+        { name = "Demonology",  profile = "CASTER_DPS" },
+        { name = "Destruction", profile = "CASTER_DPS" },
+    },
+    DRUID = {
+        { name = "Balance",     profile = "CASTER_DPS" },
+        { name = "Feral DPS",   profile = "MELEE_AGI" },
+        { name = "Feral Tank",  profile = "TANK_AGI" },
+        { name = "Restoration", profile = "HEALER" },
+    },
+    DEATHKNIGHT = {
+        { name = "Blood (Tank)", profile = "TANK_STR" },
+        { name = "Frost",        profile = "MELEE_STR" },
+        { name = "Unholy",       profile = "MELEE_STR" },
+    },
+    MONK = {
+        { name = "Brewmaster", profile = "TANK_AGI" },
+        { name = "Mistweaver", profile = "HEALER" },
+        { name = "Windwalker", profile = "MELEE_AGI" },
+    },
+    DEMONHUNTER = {
+        { name = "Havoc",     profile = "MELEE_AGI" },
+        { name = "Vengeance", profile = "TANK_AGI" },
+    },
+    EVOKER = {
+        { name = "Devastation",  profile = "CASTER_DPS" },
+        { name = "Preservation", profile = "HEALER" },
+        { name = "Augmentation", profile = "CASTER_DPS" },
+    },
+}
+
+function Evaluator.GetPlayerCharKey()
+    local name = (UnitName and UnitName("player")) or "Unknown"
+    local realm = (GetRealmName and GetRealmName()) or "Default"
+    return name .. "-" .. realm
+end
+
+function Evaluator.GetClassSpecChoices(classFile)
+    if not classFile and UnitClass then
+        local _, cf = UnitClass("player")
+        classFile = cf
+    end
+    local choices = CLASS_SPEC_CHOICES[classFile or "WARRIOR"] or CLASS_SPEC_CHOICES.WARRIOR
+    local list = {}
+    for _, c in ipairs(choices) do
+        local p = PROFILES[c.profile] or PROFILES.MELEE_STR
+        table.insert(list, {
+            name = c.name,
+            profile = c.profile,
+            priority = p.priority,
+        })
+    end
+    return list
+end
+
+function Evaluator.GetManualSpecOverride()
+    local db = ns.GetDB and ns.GetDB()
+    if not db or not db.specOverrides then
+        return nil
+    end
+    return db.specOverrides[Evaluator.GetPlayerCharKey()]
+end
+
+function Evaluator.SetManualSpecOverride(specName)
+    local db = ns.GetDB and ns.GetDB()
+    if not db then
+        return
+    end
+    db.specOverrides = db.specOverrides or {}
+    local key = Evaluator.GetPlayerCharKey()
+    if not specName or specName == "" or string.lower(specName) == "auto" then
+        db.specOverrides[key] = nil
+    else
+        db.specOverrides[key] = specName
+    end
+end
+
+-- Detect player's class and active talent spec (supports manual override, Classic GetTalentTabInfo, and Modern GetSpecialization)
 function Evaluator.GetPlayerSpecProfile()
-    local classDisplay, classFile = UnitClass and UnitClass("player") or "Adventurer", "WARRIOR"
+    local classDisplay, classFile = "Adventurer", "WARRIOR"
     if UnitClass then
         classDisplay, classFile = UnitClass("player")
     end
     classDisplay = classDisplay or "Unknown"
     classFile = classFile or "WARRIOR"
 
-    local specName = nil
-    local role = nil
+    local classMap = SPEC_PROFILE_MAP[classFile] or { default = "MELEE_STR" }
+    local choices = CLASS_SPEC_CHOICES[classFile] or {}
 
-    -- 1. Modern Specialization API (if available and active)
-    local getSpec = (C_SpecializationInfo and C_SpecializationInfo.GetSpecialization) or GetSpecialization
-    local getSpecInfo = (C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo) or GetSpecializationInfo
-    if getSpec and getSpecInfo then
-        local ok, specIndex = pcall(getSpec)
-        if ok and specIndex and specIndex > 0 then
-            local okInfo, _, name, _, _, specRole = pcall(getSpecInfo, specIndex)
-            if okInfo and name and name ~= "" then
-                specName = name
-                role = specRole
+    -- 0. Check per-character manual spec override first
+    local manualSpec = Evaluator.GetManualSpecOverride()
+    if manualSpec and manualSpec ~= "" then
+        local lowerManual = string.lower(manualSpec)
+        for _, c in ipairs(choices) do
+            if string.lower(c.name) == lowerManual then
+                local p = PROFILES[c.profile] or PROFILES.MELEE_STR
+                return {
+                    classDisplay = classDisplay,
+                    classFile = classFile,
+                    specName = c.name,
+                    isManual = true,
+                    label = c.name .. " " .. classDisplay,
+                    priority = p.priority,
+                    weights = p.weights,
+                }
             end
         end
     end
 
-    -- 2. Classic / Forever Talent Tree API (GetTalentTabInfo)
-    if not specName and GetNumTalentTabs and GetTalentTabInfo then
+    local specName = nil
+    local role = nil
+    local lowerClass = string.lower(classDisplay)
+
+    -- 1. Classic / Forever Talent Tree API (GetTalentTabInfo) — check first when talent trees exist
+    if GetNumTalentTabs and GetTalentTabInfo then
         local okNum, numTabs = pcall(GetNumTalentTabs)
         if okNum and numTabs and numTabs > 0 then
             local bestName = nil
@@ -353,7 +478,7 @@ function Evaluator.GetPlayerSpecProfile()
                         tabName = r2
                         pointsSpent = tonumber(r5) or 0
                     end
-                    if tabName and pointsSpent and pointsSpent > bestPoints then
+                    if tabName and tabName ~= "" and string.lower(tabName) ~= lowerClass and pointsSpent and pointsSpent > bestPoints then
                         bestPoints = pointsSpent
                         bestName = tabName
                     end
@@ -365,7 +490,25 @@ function Evaluator.GetPlayerSpecProfile()
         end
     end
 
-    local classMap = SPEC_PROFILE_MAP[classFile] or { default = "MELEE_STR" }
+    -- 2. Modern Specialization API (ignoring "Initial" / class-name placeholder specs like "Druid")
+    if not specName then
+        local getSpec = (C_SpecializationInfo and C_SpecializationInfo.GetSpecialization) or GetSpecialization
+        local getSpecInfo = (C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo) or GetSpecializationInfo
+        if getSpec and getSpecInfo then
+            local ok, specIndex = pcall(getSpec)
+            if ok and specIndex and specIndex > 0 then
+                local okInfo, _, name, _, _, specRole = pcall(getSpecInfo, specIndex)
+                if okInfo and name and name ~= "" then
+                    local lowerName = string.lower(name)
+                    if lowerName ~= lowerClass and lowerName ~= "initial" then
+                        specName = name
+                        role = specRole
+                    end
+                end
+            end
+        end
+    end
+
     local profileKey = nil
     if specName then
         profileKey = classMap[string.lower(specName)]
@@ -381,12 +524,18 @@ function Evaluator.GetPlayerSpecProfile()
     profileKey = profileKey or classMap.default or "MELEE_STR"
 
     local profile = PROFILES[profileKey] or PROFILES.MELEE_STR
-    local label = specName and (specName .. " " .. classDisplay) or (classDisplay .. " (Default)")
+    local label
+    if specName and string.lower(specName) ~= lowerClass then
+        label = specName .. " " .. classDisplay
+    else
+        label = classDisplay .. " (Auto)"
+    end
 
     return {
         classDisplay = classDisplay,
         classFile = classFile,
         specName = specName,
+        isManual = false,
         label = label,
         priority = profile.priority,
         weights = profile.weights,
