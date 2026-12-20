@@ -1017,3 +1017,361 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
         tooltipLines = tooltipLines,
     }
 end
+
+-- Slot definitions for optimal suggested set builder
+local SUGGEST_SLOT_ORDER = {
+    { id = 1,  label = "Head" },
+    { id = 2,  label = "Neck" },
+    { id = 3,  label = "Shoulder" },
+    { id = 15, label = "Back" },
+    { id = 5,  label = "Chest" },
+    { id = 9,  label = "Wrist" },
+    { id = 10, label = "Hands" },
+    { id = 6,  label = "Waist" },
+    { id = 7,  label = "Legs" },
+    { id = 8,  label = "Feet" },
+    { id = 11, label = "Finger 1" },
+    { id = 12, label = "Finger 2" },
+    { id = 13, label = "Trinket 1" },
+    { id = 14, label = "Trinket 2" },
+    { id = 16, label = "Main Hand" },
+    { id = 17, label = "Off Hand" },
+    { id = 18, label = "Ranged" },
+}
+
+local EQUIP_LOC_SLOTS = {
+    INVTYPE_HEAD = { 1 },
+    INVTYPE_NECK = { 2 },
+    INVTYPE_SHOULDER = { 3 },
+    INVTYPE_CHEST = { 5 },
+    INVTYPE_ROBE = { 5 },
+    INVTYPE_WAIST = { 6 },
+    INVTYPE_LEGS = { 7 },
+    INVTYPE_FEET = { 8 },
+    INVTYPE_WRIST = { 9 },
+    INVTYPE_HAND = { 10 },
+    INVTYPE_FINGER = { 11, 12 },
+    INVTYPE_TRINKET = { 13, 14 },
+    INVTYPE_CLOAK = { 15 },
+    INVTYPE_WEAPON = { 16, 17 },
+    INVTYPE_2HWEAPON = { 16 },
+    INVTYPE_WEAPONMAINHAND = { 16 },
+    INVTYPE_WEAPONOFFHAND = { 17 },
+    INVTYPE_HOLDABLE = { 17 },
+    INVTYPE_SHIELD = { 17 },
+    INVTYPE_RANGED = { 18 },
+    INVTYPE_RANGEDRIGHT = { 18 },
+    INVTYPE_THROWN = { 18 },
+    INVTYPE_RELIC = { 18 },
+}
+
+-- Build an optimal gear set for the given (or active) specProfile using
+-- all currently equipped gear + all usable equippable items in player bags.
+function Evaluator.BuildSuggestedSet(specProfile)
+    specProfile = specProfile or Evaluator.GetPlayerSpecProfile()
+    local weights = specProfile.weights
+    local playerLevel = UnitLevel and UnitLevel("player") or 60
+
+    local equippedBySlot = {}
+    local candidatesBySlot = {}
+    local twoHandCandidates = {}
+    local mainHandCandidates = {}
+    local offHandCandidates = {}
+
+    local function addCandidate(cand)
+        local loc = cand.equipLoc
+        local slots = loc and EQUIP_LOC_SLOTS[loc]
+        if not slots then
+            return
+        end
+        if loc == "INVTYPE_2HWEAPON" then
+            table.insert(twoHandCandidates, cand)
+        elseif loc == "INVTYPE_WEAPONMAINHAND" then
+            table.insert(mainHandCandidates, cand)
+        elseif loc == "INVTYPE_WEAPONOFFHAND" or loc == "INVTYPE_SHIELD" or loc == "INVTYPE_HOLDABLE" then
+            table.insert(offHandCandidates, cand)
+        elseif loc == "INVTYPE_WEAPON" then
+            table.insert(mainHandCandidates, cand)
+            table.insert(offHandCandidates, cand)
+        else
+            for _, sID in ipairs(slots) do
+                candidatesBySlot[sID] = candidatesBySlot[sID] or {}
+                table.insert(candidatesBySlot[sID], cand)
+            end
+        end
+    end
+
+    -- 1. Collect currently equipped items (slots 1..18)
+    for _, slotDef in ipairs(SUGGEST_SLOT_ORDER) do
+        local invSlot = slotDef.id
+        local eqLink = GetInventoryItemLink and GetInventoryItemLink("player", invSlot)
+        if eqLink then
+            local name, _, quality, baseIlvl, _, _, _, _, equipLoc, iconTex = Compat.GetItemInfo(eqLink)
+            if name and equipLoc then
+                local ilvl = Compat.GetDetailedItemLevelInfo(eqLink) or baseIlvl or 0
+                local score, stats = Evaluator.ScoreItem(eqLink, weights, ilvl)
+                local cand = {
+                    uid = "eq:" .. invSlot,
+                    source = "equipped",
+                    invSlot = invSlot,
+                    link = eqLink,
+                    name = name,
+                    icon = iconTex,
+                    quality = quality or 1,
+                    ilvl = ilvl,
+                    equipLoc = equipLoc,
+                    score = score,
+                    stats = stats,
+                    isBoE = false,
+                }
+                equippedBySlot[invSlot] = cand
+                addCandidate(cand)
+            end
+        end
+    end
+
+    -- 2. Collect all usable equippable items in player bags
+    local bags = Compat.GetPlayerBagIndices()
+    for _, bagID in ipairs(bags) do
+        local numSlots = Compat.GetContainerNumSlots(bagID)
+        for slot = 1, numSlots do
+            local info = Compat.GetContainerItemInfo(bagID, slot)
+            if info and info.itemID and not info.isLocked then
+                local itemLink = info.hyperlink
+                local name, _, quality, baseIlvl, itemMinLevel, _, _, _, equipLoc, iconTex, _, _, _, bindType =
+                    Compat.GetItemInfo(itemLink or info.itemID)
+                if name and equipLoc and EQUIP_LOC_SLOTS[equipLoc] then
+                    local isUnusable = Compat.GetBagItemUnusableReason(bagID, slot, itemMinLevel, playerLevel)
+                    if not isUnusable then
+                        local ilvl = Compat.GetDetailedItemLevelInfo(itemLink or info.itemID) or baseIlvl or 0
+                        local isBound = Compat.IsBound(bagID, slot, info)
+                        local isBoE = (bindType == 2) and (not isBound)
+                        local score, stats = Evaluator.ScoreItem(itemLink or info.itemID, weights, ilvl)
+                        local cand = {
+                            uid = "bag:" .. bagID .. ":" .. slot,
+                            source = "bag",
+                            bag = bagID,
+                            slot = slot,
+                            itemID = info.itemID,
+                            link = itemLink or name,
+                            name = name,
+                            icon = info.iconFileID or iconTex,
+                            quality = info.quality ~= nil and info.quality or (quality or 1),
+                            ilvl = ilvl,
+                            equipLoc = equipLoc,
+                            score = score,
+                            stats = stats,
+                            isBoE = isBoE,
+                        }
+                        addCandidate(cand)
+                    end
+                end
+            end
+        end
+    end
+
+    local function sortByScore(list)
+        table.sort(list, function(a, b)
+            if math.abs(a.score - b.score) > 0.01 then
+                return a.score > b.score
+            end
+            -- Prefer already-equipped item on exact ties to avoid pointless swaps
+            if a.source ~= b.source then
+                return a.source == "equipped"
+            end
+            if a.ilvl ~= b.ilvl then
+                return a.ilvl > b.ilvl
+            end
+            return a.name < b.name
+        end)
+    end
+
+    local chosenBySlot = {}
+
+    -- Solve single slots (1, 2, 3, 5, 6, 7, 8, 9, 10, 15, 18)
+    for _, sID in ipairs({ 1, 2, 3, 5, 6, 7, 8, 9, 10, 15, 18 }) do
+        local list = candidatesBySlot[sID]
+        if list and #list > 0 then
+            sortByScore(list)
+            chosenBySlot[sID] = list[1]
+        end
+    end
+
+    -- Solve paired slots (Rings 11/12, Trinkets 13/14) picking top 2 distinct instances
+    local function solvePair(slotA, slotB)
+        local pool = {}
+        local seenUID = {}
+        for _, sID in ipairs({ slotA, slotB }) do
+            for _, cand in ipairs(candidatesBySlot[sID] or {}) do
+                if not seenUID[cand.uid] then
+                    seenUID[cand.uid] = true
+                    table.insert(pool, cand)
+                end
+            end
+        end
+        sortByScore(pool)
+        local top1, top2 = pool[1], pool[2]
+        if top1 and top2 then
+            -- Keep items in their existing equipped slot if already worn in slotA or slotB
+            if top1.source == "equipped" and top1.invSlot == slotB then
+                chosenBySlot[slotB] = top1
+                chosenBySlot[slotA] = top2
+            elseif top2.source == "equipped" and top2.invSlot == slotA then
+                chosenBySlot[slotA] = top2
+                chosenBySlot[slotB] = top1
+            else
+                chosenBySlot[slotA] = top1
+                chosenBySlot[slotB] = top2
+            end
+        elseif top1 then
+            chosenBySlot[slotA] = top1
+        end
+    end
+    solvePair(11, 12)
+    solvePair(13, 14)
+
+    -- Solve Weapons (16 & 17): best 2H vs best MH + OH/Shield combo
+    sortByScore(twoHandCandidates)
+    sortByScore(mainHandCandidates)
+    sortByScore(offHandCandidates)
+
+    local best2H = twoHandCandidates[1]
+    local best2HScore = best2H and best2H.score or -1
+
+    local bestMH, bestOH = nil, nil
+    local bestComboScore = -1
+    for _, mh in ipairs(mainHandCandidates) do
+        if mh.score > bestComboScore then
+            bestComboScore = mh.score
+            bestMH = mh
+            bestOH = nil
+        end
+        for _, oh in ipairs(offHandCandidates) do
+            if oh.uid ~= mh.uid then
+                local total = mh.score + oh.score
+                if total > bestComboScore then
+                    bestComboScore = total
+                    bestMH = mh
+                    bestOH = oh
+                end
+            end
+        end
+    end
+
+    if best2H and best2HScore >= bestComboScore then
+        chosenBySlot[16] = best2H
+        chosenBySlot[17] = nil
+    else
+        chosenBySlot[16] = bestMH
+        chosenBySlot[17] = bestOH
+    end
+
+    -- Assemble ordered display list with comparison stats vs currently equipped
+    local rows = {}
+    local swapCount = 0
+    local totalCurrentScore = 0
+    local totalSuggestedScore = 0
+
+    for _, slotDef in ipairs(SUGGEST_SLOT_ORDER) do
+        local sID = slotDef.id
+        local chosen = chosenBySlot[sID]
+        local current = equippedBySlot[sID]
+
+        if current then
+            totalCurrentScore = totalCurrentScore + current.score
+        end
+
+        if chosen then
+            totalSuggestedScore = totalSuggestedScore + chosen.score
+            local isAlreadyInSlot = (chosen.source == "equipped" and chosen.invSlot == sID)
+            local isSwap = (not isAlreadyInSlot) and (chosen.source == "bag")
+            -- Avoid recommending a swap if the bag item has essentially identical score to current equipped
+            if isSwap and current and (chosen.score - current.score) <= 0.5 then
+                chosen = current
+                isSwap = false
+                isAlreadyInSlot = true
+            end
+
+            if isSwap then
+                swapCount = swapCount + 1
+            end
+
+            local pctGain = 0
+            local statDiffStr = ""
+            if isSwap then
+                if current and current.score > 0 then
+                    pctGain = math.floor((((chosen.score - current.score) / current.score) * 100) + 0.5)
+                else
+                    pctGain = 100
+                end
+                local gains = formatStatDiffSummary(chosen.stats, current and current.stats or {}, weights, true)
+                statDiffStr = #gains > 0 and table.concat(gains, ", ") or string.format("ilvl %d", chosen.ilvl or 0)
+            end
+
+            local reason
+            if isSwap then
+                if current then
+                    reason = string.format("From Bag (+%d%% vs equipped): %s", pctGain, statDiffStr)
+                else
+                    reason = string.format("From Bag (fills empty slot): %s", statDiffStr)
+                end
+            else
+                reason = "Currently equipped — best for " .. specProfile.label
+            end
+
+            local tooltipLines = {
+                string.format("|cff00ccffSuggested for %s|r", specProfile.label),
+                string.format("|cffaaaaaaPriority: %s|r", specProfile.priority),
+            }
+            if isSwap then
+                table.insert(tooltipLines, string.format("|cff33ff66Swap from Bag (+%d%%)|r — %s", pctGain, statDiffStr))
+                if current and current.link then
+                    table.insert(tooltipLines, "Replaces: " .. current.link)
+                end
+            else
+                table.insert(tooltipLines, "|cff4ce666Already equipped in " .. slotDef.label .. "|r")
+            end
+
+            table.insert(rows, {
+                invSlot = sID,
+                slotLabel = slotDef.label,
+                chosen = chosen,
+                current = current,
+                isSwap = isSwap,
+                pctGain = pctGain,
+                reason = reason,
+                -- Standard UI row fields for seamless hover/rendering
+                bag = chosen.bag,
+                slot = chosen.slot,
+                itemID = chosen.itemID,
+                name = chosen.name,
+                link = chosen.link,
+                icon = chosen.icon,
+                ilvl = chosen.ilvl,
+                isBoE = chosen.isBoE,
+                isEquippable = true,
+                eval = { tooltipLines = tooltipLines },
+            })
+        end
+    end
+
+    -- Put bag swaps at the top so recommended changes are immediately visible
+    table.sort(rows, function(a, b)
+        if a.isSwap ~= b.isSwap then
+            return a.isSwap
+        end
+        return a.invSlot < b.invSlot
+    end)
+
+    local totalPctGain = 0
+    if totalCurrentScore > 0 and totalSuggestedScore > totalCurrentScore then
+        totalPctGain = math.floor((((totalSuggestedScore - totalCurrentScore) / totalCurrentScore) * 100) + 0.5)
+    end
+
+    return {
+        specProfile = specProfile,
+        rows = rows,
+        swapCount = swapCount,
+        totalPctGain = totalPctGain,
+    }
+end

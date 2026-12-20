@@ -25,10 +25,11 @@ local pendingMailSentTotal = 0
 local syncingRecipientText = false
 
 local TAB_DEFS = {
-    { key = "sellEquipment", label = "Sell Gear",  color = { 1.0, 0.82, 0.0 } },
-    { key = "unneededItems", label = "Unneeded",   color = { 0.8, 0.8, 0.8 } },
-    { key = "boeItems",      label = "Mail BoE",   color = { 0.65, 0.5, 1.0 } },
-    { key = "setEquipment",  label = "Gear Sets",  color = { 0.3, 0.9, 0.4 } },
+    { key = "sellEquipment", label = "Sell Gear",   color = { 1.0, 0.82, 0.0 } },
+    { key = "unneededItems", label = "Unneeded",    color = { 0.8, 0.8, 0.8 } },
+    { key = "boeItems",      label = "Mail BoE",    color = { 0.65, 0.5, 1.0 } },
+    { key = "setEquipment",  label = "Gear Sets",   color = { 0.3, 0.9, 0.4 } },
+    { key = "suggestSet",    label = "Suggest Set", color = { 0.2, 0.85, 1.0 } },
 }
 
 local function createBackdrop(frame, bgAlpha)
@@ -123,8 +124,10 @@ local function createRow(parent, index)
     row:SetScript("OnEnter", function(self)
         if self.entry and GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            if GameTooltip.SetBagItem then
+            if self.entry.bag ~= nil and self.entry.slot ~= nil and GameTooltip.SetBagItem then
                 GameTooltip:SetBagItem(self.entry.bag, self.entry.slot)
+            elseif self.entry.invSlot and GameTooltip.SetInventoryItem then
+                GameTooltip:SetInventoryItem("player", self.entry.invSlot)
             elseif self.entry.link then
                 GameTooltip:SetHyperlink(self.entry.link)
             end
@@ -499,7 +502,130 @@ function UI.SendSelectedBoE()
     sendNextMailBatch()
 end
 
-local function updateTabVisuals(results)
+-- Equip & Save helpers for Suggested Set tab
+local equippingInProgress = false
+
+local function equipSingleSuggestedRow(entry, onDone)
+    if InCombatLockdown and InCombatLockdown() then
+        ns.Print("Cannot swap equipment while in combat.")
+        if onDone then onDone(false) end
+        return
+    end
+    if not entry or entry.bag == nil or entry.slot == nil or not entry.invSlot then
+        if onDone then onDone(false) end
+        return
+    end
+    local info = Compat.GetContainerItemInfo(entry.bag, entry.slot)
+    if not info or info.itemID ~= entry.itemID or info.isLocked then
+        if onDone then onDone(false) end
+        return
+    end
+    Compat.ClearCursor()
+    Compat.PickupContainerItem(entry.bag, entry.slot)
+    if PickupInventoryItem then
+        PickupInventoryItem(entry.invSlot)
+    elseif EquipCursorItem then
+        EquipCursorItem(entry.invSlot)
+    end
+    Compat.ClearCursor()
+    if onDone then onDone(true) end
+end
+
+local function saveCurrentEquippedToManager(specProfile)
+    if not C_EquipmentSet then
+        ns.Print("Equipment Manager API is not available.")
+        return
+    end
+    local baseName = (specProfile and specProfile.specName) or "Suggested"
+    local setName = "FBS: " .. baseName
+    if #setName > 16 then
+        setName = setName:sub(1, 16)
+    end
+    local existingID = C_EquipmentSet.GetEquipmentSetID and C_EquipmentSet.GetEquipmentSetID(setName)
+    if existingID and C_EquipmentSet.SaveEquipmentSet then
+        local ok, err = pcall(C_EquipmentSet.SaveEquipmentSet, existingID, 134400)
+        if ok then
+            ns.Print("Updated Equipment Manager set |cff4ce666" .. setName .. "|r.")
+        else
+            ns.Print("Could not update set: " .. tostring(err))
+        end
+    elseif C_EquipmentSet.CreateEquipmentSet then
+        local ok, err = pcall(C_EquipmentSet.CreateEquipmentSet, setName, 134400)
+        if ok then
+            ns.Print("Created Equipment Manager set |cff4ce666" .. setName .. "|r.")
+        else
+            ns.Print("Could not create set: " .. tostring(err))
+        end
+    end
+    UI.Refresh()
+end
+
+local function equipSuggestedQueue(queue, index, equippedCount, saveAfter, specProfile)
+    if (InCombatLockdown and InCombatLockdown()) or index > #queue then
+        equippingInProgress = false
+        if equippedCount > 0 then
+            ns.Print(string.format("Equipped %d suggested item(s) for %s.", equippedCount, specProfile and specProfile.label or "spec"))
+        end
+        if saveAfter and not (InCombatLockdown and InCombatLockdown()) then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.35, function()
+                    saveCurrentEquippedToManager(specProfile)
+                end)
+            else
+                saveCurrentEquippedToManager(specProfile)
+            end
+        else
+            UI.Refresh()
+        end
+        return
+    end
+
+    local entry = queue[index]
+    equipSingleSuggestedRow(entry, function(ok)
+        if ok then
+            equippedCount = equippedCount + 1
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.2, function()
+                equipSuggestedQueue(queue, index + 1, equippedCount, saveAfter, specProfile)
+            end)
+        else
+            equipSuggestedQueue(queue, index + 1, equippedCount, saveAfter, specProfile)
+        end
+    end)
+end
+
+function UI.EquipSuggestedSet(saveAfter)
+    if equippingInProgress then
+        return
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        ns.Print("Cannot swap equipment while in combat.")
+        return
+    end
+    if not ns.Evaluator then
+        return
+    end
+    local suggested = ns.Evaluator.BuildSuggestedSet()
+    local queue = {}
+    for _, row in ipairs(suggested.rows or {}) do
+        if row.isSwap then
+            table.insert(queue, row)
+        end
+    end
+    if #queue == 0 then
+        if saveAfter then
+            saveCurrentEquippedToManager(suggested.specProfile)
+        else
+            ns.Print("All slots are already optimal for " .. (suggested.specProfile and suggested.specProfile.label or "this spec") .. ".")
+        end
+        return
+    end
+    equippingInProgress = true
+    equipSuggestedQueue(queue, 1, 0, saveAfter, suggested.specProfile)
+end
+
+local function updateTabVisuals(results, suggested)
     if not mainFrame or not mainFrame.tabs then
         return
     end
@@ -509,12 +635,21 @@ local function updateTabVisuals(results)
         unneededItems = #(results.unneededItems or {}),
         boeItems      = #(results.boeItems or {}),
         setEquipment  = #(results.setEquipment or {}),
+        suggestSet    = (suggested and suggested.swapCount) or 0,
     }
 
     for _, def in ipairs(TAB_DEFS) do
         local btn = mainFrame.tabs[def.key]
         if btn then
-            btn:SetText(string.format("%s (%d)", def.label, counts[def.key] or 0))
+            if def.key == "suggestSet" then
+                if counts.suggestSet > 0 then
+                    btn:SetText(string.format("%s (%d)", def.label, counts.suggestSet))
+                else
+                    btn:SetText(def.label)
+                end
+            else
+                btn:SetText(string.format("%s (%d)", def.label, counts[def.key] or 0))
+            end
             if activeTab == def.key then
                 btn:LockHighlight()
                 btn.activeBar:Show()
@@ -533,10 +668,11 @@ function UI.Refresh()
 
     local db = ns.GetDB()
     local results = Scanner.ScanBags()
+    local suggested = ns.Evaluator and ns.Evaluator.BuildSuggestedSet(results.specProfile) or nil
     pruneSelectedBoE(results.boeItems)
     pruneSelectedForSale("sellEquipment", results.sellEquipment)
     pruneSelectedForSale("unneededItems", results.unneededItems)
-    updateTabVisuals(results)
+    updateTabVisuals(results, suggested)
 
     -- Update vendor / mailbox status banner
     if ns.isAtMerchant and ns.isAtMailbox then
@@ -561,11 +697,12 @@ function UI.Refresh()
         end
     end
 
-    -- Show/hide Mail Bar or Sell Selection Bar and adjust scroll container top anchor
+    -- Show/hide Mail Bar, Sell Selection Bar, or Suggest Set Bar and adjust scroll container top anchor
     local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems")
     if activeTab == "boeItems" then
         mainFrame.mailBar:Show()
         mainFrame.sellBar:Hide()
+        mainFrame.suggestBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -124)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
@@ -578,18 +715,27 @@ function UI.Refresh()
     elseif isSellTab then
         mainFrame.mailBar:Hide()
         mainFrame.sellBar:Show()
+        mainFrame.suggestBar:Hide()
+        mainFrame.listContainer:ClearAllPoints()
+        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
+        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
+    elseif activeTab == "suggestSet" then
+        mainFrame.mailBar:Hide()
+        mainFrame.sellBar:Hide()
+        mainFrame.suggestBar:Show()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
     else
         mainFrame.mailBar:Hide()
         mainFrame.sellBar:Hide()
+        mainFrame.suggestBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -86)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
     end
 
-    local list = results[activeTab] or {}
+    local list = (activeTab == "suggestSet") and (suggested and suggested.rows or {}) or (results[activeTab] or {})
     local scrollChild = mainFrame.scrollChild
     local listWidth = mainFrame.scrollFrame:GetWidth() - 4
 
@@ -604,6 +750,8 @@ function UI.Refresh()
             mainFrame.emptyText:SetText("No unneeded bag items found.")
         elseif activeTab == "boeItems" then
             mainFrame.emptyText:SetText("No unbound BoE items found in your bags.")
+        elseif activeTab == "suggestSet" then
+            mainFrame.emptyText:SetText("No equippable gear found to suggest for this spec.")
         else
             mainFrame.emptyText:SetText("No Equipment Manager set items currently in your bags.")
         end
@@ -728,11 +876,51 @@ function UI.Refresh()
                 reasonColor = "|cffffdf70"
             end
 
-            if activeTab == "setEquipment" then
+            if activeTab == "suggestSet" then
+                local slotTag = string.format("|cff00ccff[%s]|r ", entry.slotLabel or "Slot")
+                local swapBadge = ""
+                if entry.isSwap then
+                    swapBadge = (entry.pctGain and entry.pctGain > 0 and entry.pctGain < 100)
+                        and string.format(" |cff33ff66[Swap +%d%%]|r", entry.pctGain)
+                        or " |cff33ff66[Swap]|r"
+                    if entry.isBoE then
+                        swapBadge = swapBadge .. " |cffff9900[BoE]|r"
+                    end
+                    row.bg:SetColorTexture(0.12, 0.55, 0.22, 0.18)
+                end
+                row.nameText:SetText(slotTag .. displayName .. swapBadge)
+                row.reasonText:SetText((entry.isSwap and "|cff66ff88" or "|cffaaaaaa") .. (entry.reason or "") .. "|r")
+                row.priceText:SetText("")
+                row.sellBtn:Hide()
+                if entry.isSwap then
+                    row.protectedLabel:Hide()
+                    row.keepBtn:SetText("Equip")
+                    row.keepBtn:Show()
+                    if equippingInProgress or (InCombatLockdown and InCombatLockdown()) then
+                        row.keepBtn:Disable()
+                    else
+                        row.keepBtn:Enable()
+                    end
+                    row.keepBtn:SetScript("OnClick", function()
+                        equipSingleSuggestedRow(entry, function()
+                            if C_Timer and C_Timer.After then
+                                C_Timer.After(0.2, UI.Refresh)
+                            else
+                                UI.Refresh()
+                            end
+                        end)
+                    end)
+                else
+                    row.keepBtn:Hide()
+                    row.protectedLabel:SetText("|cff4ce666Equipped|r")
+                    row.protectedLabel:Show()
+                end
+            elseif activeTab == "setEquipment" then
                 row.reasonText:SetText(unusablePrefix .. "|cff4ce666" .. (entry.reason or "In Equipment Set") .. "|r")
                 row.priceText:SetText("")
                 row.sellBtn:Hide()
                 row.keepBtn:Hide()
+                row.protectedLabel:SetText("|cff4ce666Protected|r")
                 row.protectedLabel:Show()
             elseif activeTab == "boeItems" then
                 local boeColor = isUpgrade and "|cff66ff88" or (isSidegrade and "|cffffdf70" or "|cffb59eff")
@@ -740,6 +928,8 @@ function UI.Refresh()
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.protectedLabel:Hide()
                 row.sellBtn:Hide()
+                row.keepBtn:SetText("Keep")
+                row.keepBtn:Enable()
                 row.keepBtn:Show()
 
                 row.keepBtn:SetScript("OnClick", function()
@@ -754,6 +944,8 @@ function UI.Refresh()
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.protectedLabel:Hide()
                 row.sellBtn:Show()
+                row.keepBtn:SetText("Keep")
+                row.keepBtn:Enable()
                 row.keepBtn:Show()
 
                 if ns.isAtMerchant and entry.totalPrice > 0 and not entry.isLocked and not sellingInProgress then
@@ -785,7 +977,41 @@ function UI.Refresh()
     end
 
     -- Footer totals & action button states
-    if activeTab == "boeItems" then
+    if activeTab == "suggestSet" then
+        local swaps = (suggested and suggested.swapCount) or 0
+        local specLabel = (suggested and suggested.specProfile and suggested.specProfile.label) or "Spec"
+        if swaps > 0 then
+            local gainStr = (suggested.totalPctGain and suggested.totalPctGain > 0)
+                and string.format(" (+%d%% overall)", suggested.totalPctGain) or ""
+            mainFrame.suggestSummary:SetText(string.format(
+                "|cff33ff66%d bag swap(s)|r suggested for |cff00ccff%s|r%s",
+                swaps, specLabel, gainStr
+            ))
+            if equippingInProgress or (InCombatLockdown and InCombatLockdown()) then
+                mainFrame.equipSetBtn:Disable()
+            else
+                mainFrame.equipSetBtn:Enable()
+            end
+        else
+            mainFrame.suggestSummary:SetText("|cff4ce666All equipped slots are already optimal for " .. specLabel .. "!|r")
+            mainFrame.equipSetBtn:Disable()
+        end
+
+        if C_EquipmentSet and not equippingInProgress and not (InCombatLockdown and InCombatLockdown()) then
+            mainFrame.saveSetBtn:Enable()
+        else
+            mainFrame.saveSetBtn:Disable()
+        end
+
+        mainFrame.totalText:SetText(string.format(
+            "Suggested Set: %d slot(s)   |   Swaps from bags: %d",
+            #(suggested and suggested.rows or {}),
+            swaps
+        ))
+        mainFrame.sellAllBtn:Hide()
+        mainFrame.rescanBtn:ClearAllPoints()
+        mainFrame.rescanBtn:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 14)
+    elseif activeTab == "boeItems" then
         local selected, selectedCopper = getSelectedBoEEntries(results.boeItems)
         mainFrame.totalText:SetText(string.format(
             "Selected: %d / %d BoE   |   Vendor Value: %s",
@@ -1424,6 +1650,40 @@ function UI.Init()
     sellSelText:SetPoint("RIGHT", sellBar, "RIGHT", -10, 0)
     sellSelText:SetJustifyH("LEFT")
     f.sellSelText = sellSelText
+
+    -- Suggest Set Bar (visible only on Suggest Set tab)
+    local suggestBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    suggestBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
+    suggestBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
+    suggestBar:SetHeight(32)
+    createBackdrop(suggestBar, 0.75)
+    suggestBar:Hide()
+    f.suggestBar = suggestBar
+
+    local saveSetBtn = CreateFrame("Button", nil, suggestBar, "UIPanelButtonTemplate")
+    saveSetBtn:SetSize(106, 22)
+    saveSetBtn:SetPoint("RIGHT", suggestBar, "RIGHT", -8, 0)
+    saveSetBtn:SetText("Equip & Save")
+    saveSetBtn:SetScript("OnClick", function()
+        UI.EquipSuggestedSet(true)
+    end)
+    f.saveSetBtn = saveSetBtn
+
+    local equipSetBtn = CreateFrame("Button", nil, suggestBar, "UIPanelButtonTemplate")
+    equipSetBtn:SetSize(92, 22)
+    equipSetBtn:SetPoint("RIGHT", saveSetBtn, "LEFT", -6, 0)
+    equipSetBtn:SetText("Equip Swaps")
+    equipSetBtn:SetScript("OnClick", function()
+        UI.EquipSuggestedSet(false)
+    end)
+    f.equipSetBtn = equipSetBtn
+
+    local suggestSummary = suggestBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    suggestSummary:SetPoint("LEFT", suggestBar, "LEFT", 10, 0)
+    suggestSummary:SetPoint("RIGHT", equipSetBtn, "LEFT", -8, 0)
+    suggestSummary:SetJustifyH("LEFT")
+    suggestSummary:SetWordWrap(false)
+    f.suggestSummary = suggestSummary
 
     -- Scroll container box
     local listContainer = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)

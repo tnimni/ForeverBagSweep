@@ -184,6 +184,7 @@ local function printHelp()
     ns.Print("  /fbs boe — Open the Mail BoE tab to select and mail BoE items")
     ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
+    ns.Print("  /fbs suggest — Open the Suggest Set tab for your selected spec")
     ns.Print("  /fbs minimap — Show or hide the minimap button")
     ns.Print("  /fbs charslots — Toggle Character View slot equip options")
     ns.Print("  /fbs spec <name|auto> — Manually set your spec (or 'auto' for talents)")
@@ -221,6 +222,8 @@ local function handleSlashCommand(msg)
         UI.Refresh()
     elseif cmd == "sets" then
         UI.Show("setEquipment")
+    elseif cmd == "suggest" then
+        UI.Show("suggestSet")
     elseif cmd == "minimap" then
         local db = ns.GetDB()
         db.showMinimapButton = not db.showMinimapButton
