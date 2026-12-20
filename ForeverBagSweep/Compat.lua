@@ -194,6 +194,61 @@ local function isIgnoredRedLine(text)
     return false
 end
 
+-- Read all plain tooltip left-text lines for an item (by hyperlink, bag/slot, or inventory slot)
+function Compat.GetItemTooltipLines(itemLink, bagID, slot, invSlot)
+    local lines = {}
+
+    if C_TooltipInfo then
+        local ok, data
+        if bagID ~= nil and slot ~= nil and C_TooltipInfo.GetBagItem then
+            ok, data = pcall(C_TooltipInfo.GetBagItem, bagID, slot)
+        elseif invSlot ~= nil and C_TooltipInfo.GetInventoryItem then
+            ok, data = pcall(C_TooltipInfo.GetInventoryItem, "player", invSlot)
+        elseif itemLink and C_TooltipInfo.GetHyperlink then
+            ok, data = pcall(C_TooltipInfo.GetHyperlink, itemLink)
+        end
+        if ok and data and data.lines then
+            for i = 2, #data.lines do
+                local line = data.lines[i]
+                if line and line.leftText and line.leftText ~= "" then
+                    table.insert(lines, line.leftText)
+                end
+            end
+            if #lines > 0 then
+                return lines
+            end
+        end
+    end
+
+    -- Legacy fallback via hidden GameTooltip
+    if CreateFrame and WorldFrame then
+        if not scanTooltip then
+            scanTooltip = CreateFrame("GameTooltip", "ForeverBagSweepScanTooltip", nil, "GameTooltipTemplate")
+            scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
+        end
+        scanTooltip:ClearLines()
+        if bagID ~= nil and slot ~= nil then
+            scanTooltip:SetBagItem(bagID, slot)
+        elseif invSlot ~= nil then
+            scanTooltip:SetInventoryItem("player", invSlot)
+        elseif itemLink then
+            scanTooltip:SetHyperlink(itemLink)
+        end
+        local numLines = scanTooltip:NumLines() or 0
+        for i = 2, numLines do
+            local leftFS = _G["ForeverBagSweepScanTooltipTextLeft" .. i]
+            if leftFS then
+                local text = leftFS:GetText()
+                if text and text ~= "" then
+                    table.insert(lines, text)
+                end
+            end
+        end
+    end
+
+    return lines
+end
+
 function Compat.GetBagItemRedLines(bagID, slot)
     local redLines = {}
 

@@ -41,6 +41,8 @@ local STAT_LABELS = {
     ITEM_MOD_MASTERY_RATING_SHORT = "Mastery",
     ITEM_MOD_VERSATILITY = "Vers",
     RESISTANCE0_NAME = "Armor",
+    EQUIP_WEAPON_SKILL = "Weapon Skill",
+    EQUIP_SPECIAL_EFFECT = "Equip Effect",
 }
 
 -- Reusable stat weight templates by archetype
@@ -63,6 +65,8 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.3,
             ITEM_MOD_STAMINA_SHORT = 0.45,
             RESISTANCE0_NAME = 0.04,
+            EQUIP_WEAPON_SKILL = 6.5,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     MELEE_AGI = {
@@ -84,6 +88,8 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.3,
             ITEM_MOD_STAMINA_SHORT = 0.45,
             RESISTANCE0_NAME = 0.03,
+            EQUIP_WEAPON_SKILL = 6.5,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     RANGED_AGI = {
@@ -104,6 +110,8 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.3,
             ITEM_MOD_STAMINA_SHORT = 0.4,
             RESISTANCE0_NAME = 0.02,
+            EQUIP_WEAPON_SKILL = 5.5,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     TANK_STR = {
@@ -125,6 +133,8 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.5,
             ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 3.0,
             RESISTANCE0_NAME = 0.22,
+            EQUIP_WEAPON_SKILL = 4.0,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     TANK_PALADIN = {
@@ -144,6 +154,8 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.5,
             ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5,
             RESISTANCE0_NAME = 0.22,
+            EQUIP_WEAPON_SKILL = 3.5,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     TANK_AGI = {
@@ -162,6 +174,7 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.5,
             ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5,
             RESISTANCE0_NAME = 0.28,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     CASTER_DPS = {
@@ -182,6 +195,7 @@ local PROFILES = {
             ITEM_MOD_MANA_REGENERATION_SHORT = 0.9,
             ITEM_MOD_STAMINA_SHORT = 0.45,
             RESISTANCE0_NAME = 0.02,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     HEALER = {
@@ -200,6 +214,7 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.3,
             ITEM_MOD_STAMINA_SHORT = 0.45,
             RESISTANCE0_NAME = 0.02,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
     ENHANCE_SHAMAN = {
@@ -220,6 +235,8 @@ local PROFILES = {
             ITEM_MOD_VERSATILITY = 1.3,
             ITEM_MOD_STAMINA_SHORT = 0.45,
             RESISTANCE0_NAME = 0.03,
+            EQUIP_WEAPON_SKILL = 5.5,
+            EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
 }
@@ -719,8 +736,230 @@ local function getItemStats(itemLink)
     return {}
 end
 
-function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl)
-    local stats = getItemStats(itemLink)
+local tooltipEffectCache = {}
+
+-- Parse Classic/Forever green "Equip:", "Chance on hit:", and "Use:" tooltip lines
+-- into structured stat bonuses + special effect summaries.
+local function parseEquipTooltipEffects(itemLink, fallbackIlvl, bagID, slot, invSlot)
+    if itemLink and tooltipEffectCache[itemLink] then
+        return tooltipEffectCache[itemLink]
+    end
+
+    local parsed = {
+        stats = {},
+        specialEffects = {},
+    }
+
+    local lines = Compat.GetItemTooltipLines and Compat.GetItemTooltipLines(itemLink, bagID, slot, invSlot) or {}
+    local function addMax(statKey, val)
+        val = tonumber(val)
+        if val and val > 0 then
+            parsed.stats[statKey] = (parsed.stats[statKey] or 0) + val
+        end
+    end
+
+    for _, rawLine in ipairs(lines) do
+        local lower = string.lower(rawLine)
+        local isEquip = lower:find("^equip:") ~= nil
+        local isChance = lower:find("^chance on hit:") ~= nil
+        local isUse = lower:find("^use:") ~= nil
+
+        if isEquip then
+            local matchedNumeric = false
+            local v
+
+            -- Spell Power / Damage & Healing
+            v = lower:match("increases damage and healing done by magical spells and effects by up to (%d+)")
+                or lower:match("increases spell power by (%d+)")
+                or lower:match("%+(%d+) spell power")
+            if v then
+                addMax("ITEM_MOD_SPELL_POWER_SHORT", v)
+                matchedNumeric = true
+            end
+
+            -- Healing Power
+            v = lower:match("increases healing done by spells and effects by up to (%d+)")
+                or lower:match("%+(%d+) healing")
+            if v then
+                addMax("ITEM_MOD_SPELL_HEALING_DONE_SHORT", v)
+                matchedNumeric = true
+            end
+
+            -- School-specific Spell Damage (Shadow, Fire, Frost, Nature, Arcane, Holy)
+            if not matchedNumeric then
+                v = lower:match("increases damage done by %a+ spells and effects by up to (%d+)")
+                if v then
+                    addMax("ITEM_MOD_SPELL_DAMAGE_DONE_SHORT", math.floor((tonumber(v) or 0) * 0.85 + 0.5))
+                    matchedNumeric = true
+                end
+            end
+
+            -- Feral Attack Power
+            v = lower:match("increases attack power by (%d+) in cat")
+                or lower:match("increases attack power by (%d+) in feral")
+            if v then
+                addMax("ITEM_MOD_FERAL_ATTACK_POWER_SHORT", v)
+                matchedNumeric = true
+            end
+
+            -- Ranged Attack Power
+            if not matchedNumeric then
+                v = lower:match("increases ranged attack power by (%d+)")
+                    or lower:match("%+(%d+) ranged attack power")
+                if v then
+                    addMax("ITEM_MOD_RANGED_ATTACK_POWER_SHORT", v)
+                    matchedNumeric = true
+                end
+            end
+
+            -- General Attack Power
+            if not matchedNumeric then
+                v = lower:match("increases attack power by (%d+)")
+                    or lower:match("%+(%d+) attack power")
+                if v then
+                    addMax("ITEM_MOD_ATTACK_POWER_SHORT", v)
+                    matchedNumeric = true
+                end
+            end
+
+            -- Spell Hit % / Hit % / Hit Rating (1% ≈ 14 rating equivalent)
+            v = lower:match("improves your chance to hit with spells by (%d+)%%")
+            if v then
+                addMax("ITEM_MOD_HIT_SPELL_RATING_SHORT", (tonumber(v) or 0) * 14)
+                matchedNumeric = true
+            else
+                v = lower:match("improves your chance to hit by (%d+)%%")
+                if v then
+                    addMax("ITEM_MOD_HIT_RATING_SHORT", (tonumber(v) or 0) * 14)
+                    matchedNumeric = true
+                else
+                    v = lower:match("increases your hit rating by (%d+)")
+                    if v then
+                        addMax("ITEM_MOD_HIT_RATING_SHORT", v)
+                        matchedNumeric = true
+                    end
+                end
+            end
+
+            -- Spell Crit % / Crit % / Crit Rating
+            v = lower:match("improves your chance to get a critical strike with spells by (%d+)%%")
+            if v then
+                addMax("ITEM_MOD_CRIT_SPELL_RATING_SHORT", (tonumber(v) or 0) * 14)
+                matchedNumeric = true
+            else
+                v = lower:match("improves your chance to get a critical strike by (%d+)%%")
+                if v then
+                    addMax("ITEM_MOD_CRIT_RATING_SHORT", (tonumber(v) or 0) * 14)
+                    matchedNumeric = true
+                else
+                    v = lower:match("increases your critical strike rating by (%d+)")
+                    if v then
+                        addMax("ITEM_MOD_CRIT_RATING_SHORT", v)
+                        matchedNumeric = true
+                    end
+                end
+            end
+
+            -- Haste % / Haste Rating
+            v = lower:match("increases your attack and casting speed by (%d+)%%")
+                or lower:match("increases your attack speed by (%d+)%%")
+            if v then
+                addMax("ITEM_MOD_HASTE_RATING_SHORT", (tonumber(v) or 0) * 14)
+                matchedNumeric = true
+            else
+                v = lower:match("increases your haste rating by (%d+)")
+                if v then
+                    addMax("ITEM_MOD_HASTE_RATING_SHORT", v)
+                    matchedNumeric = true
+                end
+            end
+
+            -- Mana per 5 sec (MP5)
+            v = lower:match("restores (%d+) mana per 5 sec")
+            if v then
+                addMax("ITEM_MOD_MANA_REGENERATION_SHORT", v)
+                matchedNumeric = true
+            end
+
+            -- Defense
+            v = lower:match("increased defense %+(%d+)")
+                or lower:match("increases defense rating by (%d+)")
+            if v then
+                addMax("ITEM_MOD_DEFENSE_SKILL_RATING_SHORT", v)
+                matchedNumeric = true
+            end
+
+            -- Dodge % / Parry % / Block % / Block Value
+            v = lower:match("increases your chance to dodge an attack by (%d+)%%")
+            if v then
+                addMax("ITEM_MOD_DODGE_RATING_SHORT", (tonumber(v) or 0) * 14)
+                matchedNumeric = true
+            end
+            v = lower:match("increases your chance to parry an attack by (%d+)%%")
+            if v then
+                addMax("ITEM_MOD_PARRY_RATING_SHORT", (tonumber(v) or 0) * 14)
+                matchedNumeric = true
+            end
+            v = lower:match("increases your chance to block attacks with a shield by (%d+)%%")
+            if v then
+                addMax("ITEM_MOD_BLOCK_RATING_SHORT", (tonumber(v) or 0) * 14)
+                matchedNumeric = true
+            end
+            v = lower:match("increases the block value of your shield by (%d+)")
+            if v then
+                addMax("ITEM_MOD_BLOCK_VALUE_SHORT", v)
+                matchedNumeric = true
+            end
+
+            -- Weapon Skill (+5 Swords, +7 Daggers, etc.)
+            v = lower:match("increased [%a%- ]+ %+(%d+)")
+            if v and not lower:find("increased defense") then
+                addMax("EQUIP_WEAPON_SKILL", v)
+                matchedNumeric = true
+            end
+
+            -- Non-numeric / proc Equip effect (e.g. "Equip: Your attacks have a chance to...")
+            if not matchedNumeric then
+                local effectBonus = math.max(8, math.floor((fallbackIlvl or 40) * 0.45))
+                addMax("EQUIP_SPECIAL_EFFECT", effectBonus)
+                table.insert(parsed.specialEffects, rawLine)
+            end
+        elseif isChance or isUse then
+            -- Proc / On-Use item effect (trinkets, weapons, special gear)
+            local effectBonus = math.max(10, math.floor((fallbackIlvl or 40) * 0.5))
+            addMax("EQUIP_SPECIAL_EFFECT", effectBonus)
+            table.insert(parsed.specialEffects, rawLine)
+        end
+    end
+
+    if itemLink and #lines > 0 then
+        tooltipEffectCache[itemLink] = parsed
+    end
+
+    return parsed
+end
+
+local function getCombinedItemStats(itemLink, fallbackIlvl, bagID, slot, invSlot)
+    local baseStats = getItemStats(itemLink)
+    local merged = {}
+    for k, v in pairs(baseStats) do
+        merged[k] = v
+    end
+
+    local equipData = parseEquipTooltipEffects(itemLink, fallbackIlvl, bagID, slot, invSlot)
+    for k, v in pairs(equipData.stats) do
+        -- Use math.max so we never double-count stats already returned by GetItemStats,
+        -- while capturing all Classic/Forever Equip: lines that GetItemStats missed.
+        if v > (merged[k] or 0) then
+            merged[k] = v
+        end
+    end
+
+    return merged, equipData.specialEffects
+end
+
+function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl, bagID, slot, invSlot)
+    local stats, specialEffects = getCombinedItemStats(itemLink, fallbackIlvl, bagID, slot, invSlot)
     local score = 0
     local hasWeightedStat = false
 
@@ -732,12 +971,12 @@ function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl)
         end
     end
 
-    -- Fallback tiny ilvl tiebreaker when item has no weighted raw stats (e.g., proc trinkets)
+    -- Fallback tiny ilvl tiebreaker when item has no weighted raw stats or equip effects
     if not hasWeightedStat and fallbackIlvl and fallbackIlvl > 0 then
         score = fallbackIlvl * 0.25
     end
 
-    return score, stats, hasWeightedStat
+    return score, stats, hasWeightedStat, specialEffects
 end
 
 local function formatStatDiffSummary(itemStats, baseStats, weights, wantPositive)
@@ -857,7 +1096,8 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
     end
 
     local weights = specProfile.weights
-    local itemScore, itemStats, itemHasStats = Evaluator.ScoreItem(entry.link, weights, entry.ilvl)
+    local itemScore, itemStats, itemHasStats, itemSpecialEffects =
+        Evaluator.ScoreItem(entry.link, weights, entry.ilvl, entry.bag, entry.slot, nil)
 
     -- 1. Find equipped comparison baseline (for 2-slot items like rings/trinkets, compare against the weaker equipped slot)
     local equippedBaseline = nil
@@ -868,7 +1108,7 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
             hasEmptySlot = true
         else
             local eqIlvl = Compat.GetDetailedItemLevelInfo(eqLink) or 0
-            local eqScore, eqStats, eqHasStats = Evaluator.ScoreItem(eqLink, weights, eqIlvl)
+            local eqScore, eqStats, eqHasStats = Evaluator.ScoreItem(eqLink, weights, eqIlvl, nil, nil, invSlot)
             if (not equippedBaseline) or eqScore < equippedBaseline.score then
                 equippedBaseline = {
                     link = eqLink,
@@ -1005,6 +1245,9 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
             and math.floor((((itemScore - bestSetBaseline.score) / bestSetBaseline.score) * 100) + 0.5) or 0
         table.insert(tooltipLines, string.format("vs Set '%s' %s: %+d%%", bestSetBaseline.setName, bestSetBaseline.link, setDiffPct))
     end
+    if itemSpecialEffects and #itemSpecialEffects > 0 then
+        table.insert(tooltipLines, "|cff33ff66Includes Equip/Use effect in score|r")
+    end
 
     return {
         status = status,
@@ -1109,7 +1352,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
             local name, _, quality, baseIlvl, _, _, _, _, equipLoc, iconTex = Compat.GetItemInfo(eqLink)
             if name and equipLoc then
                 local ilvl = Compat.GetDetailedItemLevelInfo(eqLink) or baseIlvl or 0
-                local score, stats = Evaluator.ScoreItem(eqLink, weights, ilvl)
+                local score, stats = Evaluator.ScoreItem(eqLink, weights, ilvl, nil, nil, invSlot)
                 local cand = {
                     uid = "eq:" .. invSlot,
                     source = "equipped",
@@ -1146,7 +1389,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
                         local ilvl = Compat.GetDetailedItemLevelInfo(itemLink or info.itemID) or baseIlvl or 0
                         local isBound = Compat.IsBound(bagID, slot, info)
                         local isBoE = (bindType == 2) and (not isBound)
-                        local score, stats = Evaluator.ScoreItem(itemLink or info.itemID, weights, ilvl)
+                        local score, stats = Evaluator.ScoreItem(itemLink or info.itemID, weights, ilvl, bagID, slot, nil)
                         local cand = {
                             uid = "bag:" .. bagID .. ":" .. slot,
                             source = "bag",
