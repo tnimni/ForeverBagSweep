@@ -8,6 +8,7 @@ A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans you
 - **Unneeded Tab**: Lists grey/poor-quality junk, unsellable trash, recipes/patterns/plans/schematics/formulas/manuals you cannot learn (missing the required profession or specialization, wrong class/race, or already known — both BoP and tradeable, while keeping recipes for professions you *do* have), optional outdated low-level consumables (15+ levels below your level), and any custom items you mark as junk. Tradeable unusable recipes also appear in **Mail BoE** so you can mail them to an alt instead of vendoring.
 - **Mail BoE Tab**: Lists all unbound Bind-on-Equip (BoE) items in your bags with checkboxes to select which ones to mail. Includes recipient name autocomplete (recent recipients, your alts, friends, guildies, and Blizzard autocomplete), **Attach Only** to review before sending, and **Send Mail** with automatic 12-item batching.
 - **Gear Sets Tab (Protected)**: Automatically detects every piece of equipment belonging to any saved Equipment Manager set, shows which set(s) it belongs to, and **never** suggests or sells it.
+- **Character View Slot Equip Options**: When viewing your Character sheet (`C`), every slot with equippable gear in your bags displays a corner count badge (green with `+` if an upgrade is available). Hovering a slot opens a flyout listing all usable bag options sorted by upgrade score for your class & talent spec — click any item to equip it directly into that slot (toggleable via **Char Slots** checkbox or `/fbs charslots`).
 - **Class & Talent Spec Upgrade Evaluation**: Automatically detects your class and active talent spec (supporting both Classic talent trees and modern specializations) to weight item stats by priority, compares each bag item against both your **currently equipped gear** and **Equipment Manager sets**, and displays **`[Upgrade +X%]`** / **`[Sidegrade]`** badges, top stat gain/loss reasons in the list, and a full stat-priority breakdown on hover. **Sell Tab Items** automatically skips detected upgrades for safety.
 - **Unusable Item Highlighting**: Items your character cannot equip or use (wrong armor/weapon proficiency, class/race restriction, level, profession, reputation, or already known) are highlighted with a red-tinted icon, subtle red row shading, a **`[Can't Use]`** badge, and the exact unmet requirement.
 - **Open Anytime**: Click the draggable **Minimap button** (Left-Click to open/close, Right-Click for a chat scan), bind a key under **Options → Keybindings → AddOns → ForeverBagSweep**, or type `/fbs`.
@@ -69,6 +70,7 @@ Pull the latest changes and copy the `ForeverBagSweep` folder over your existing
 | `/fbs mailto <name>` | Set the default recipient character for BoE mail |
 | `/fbs sets` | Open the protected **Gear Sets** tab |
 | `/fbs minimap` | Show or hide the minimap button |
+| `/fbs charslots` | Toggle Character View slot equip options |
 | `/fbs keep <itemLink or ID>` | Protect an item from sell suggestions |
 | `/fbs unkeep <itemLink or ID>` | Remove an item from the Keep list |
 | `/fbs junk <itemLink or ID>` | Mark an item as unneeded/junk |

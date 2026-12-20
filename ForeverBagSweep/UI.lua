@@ -5,7 +5,7 @@ local Scanner = ns.Scanner
 local UI = {}
 ns.UI = UI
 
-local FRAME_WIDTH = 620
+local FRAME_WIDTH = 660
 local FRAME_HEIGHT = 520
 local ROW_HEIGHT = 42
 
@@ -868,6 +868,9 @@ function UI.Refresh()
     if mainFrame.minimapCheck then
         mainFrame.minimapCheck:SetChecked(db.showMinimapButton)
     end
+    if mainFrame.charSlotsCheck then
+        mainFrame.charSlotsCheck:SetChecked(db.showCharacterSlotOptions)
+    end
 
     -- Retry once shortly if some items were not yet cached by the game client
     if results.uncachedCount > 0 and C_Timer and C_Timer.After then
@@ -1447,13 +1450,13 @@ function UI.Init()
 
     local consumablesCheck = createCheckbox(
         f,
-        "Old Consumables",
+        "Old Food/Pots",
         "Flag low-level food, drink, and potions (15+ levels below your level) as unneeded.",
         function(val)
             ns.GetDB().includeOldConsumables = val
         end
     )
-    consumablesCheck:SetPoint("LEFT", boeCheck, "RIGHT", 76, 0)
+    consumablesCheck:SetPoint("LEFT", boeCheck, "RIGHT", 70, 0)
     f.consumablesCheck = consumablesCheck
 
     local autoOpenCheck = createCheckbox(
@@ -1464,31 +1467,45 @@ function UI.Init()
             ns.GetDB().autoOpenAtVendor = val
         end
     )
-    autoOpenCheck:SetPoint("LEFT", consumablesCheck, "RIGHT", 118, 0)
+    autoOpenCheck:SetPoint("LEFT", consumablesCheck, "RIGHT", 104, 0)
     f.autoOpenCheck = autoOpenCheck
 
     local autoOpenMailCheck = createCheckbox(
         f,
-        "Auto Mailbox",
+        "Auto Mail",
         "Automatically open the Mail BoE tab when you open a mailbox and have unbound BoE items.",
         function(val)
             ns.GetDB().autoOpenAtMailbox = val
         end
     )
-    autoOpenMailCheck:SetPoint("LEFT", autoOpenCheck, "RIGHT", 96, 0)
+    autoOpenMailCheck:SetPoint("LEFT", autoOpenCheck, "RIGHT", 94, 0)
     f.autoOpenMailCheck = autoOpenMailCheck
 
     local minimapCheck = createCheckbox(
         f,
-        "Minimap Icon",
+        "Minimap",
         "Show a clickable button on the minimap so you can open ForeverBagSweep anytime.",
         function(val)
             ns.GetDB().showMinimapButton = val
             UI.UpdateMinimapButton()
         end
     )
-    minimapCheck:SetPoint("LEFT", autoOpenMailCheck, "RIGHT", 102, 0)
+    minimapCheck:SetPoint("LEFT", autoOpenMailCheck, "RIGHT", 82, 0)
     f.minimapCheck = minimapCheck
+
+    local charSlotsCheck = createCheckbox(
+        f,
+        "Char Slots",
+        "When viewing your Character sheet, show badges and a hover flyout of all equippable bag options for each slot.",
+        function(val)
+            ns.GetDB().showCharacterSlotOptions = val
+            if ns.CharacterSlots then
+                ns.CharacterSlots.Refresh()
+            end
+        end
+    )
+    charSlotsCheck:SetPoint("LEFT", minimapCheck, "RIGHT", 74, 0)
+    f.charSlotsCheck = charSlotsCheck
 
     -- Footer bar
     local totalText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")

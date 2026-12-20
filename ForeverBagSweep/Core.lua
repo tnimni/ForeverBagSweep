@@ -22,6 +22,7 @@ local DEFAULTS = {
     autoOpenAtMailbox = true,
     showMinimapButton = true,
     minimapAngle = 225,
+    showCharacterSlotOptions = true,
     mailRecipient = "",
     maxSellQuality = 3, -- 0=Poor, 1=Common, 2=Uncommon, 3=Rare, 4=Epic
     keepItems = {},
@@ -183,6 +184,7 @@ local function printHelp()
     ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
     ns.Print("  /fbs minimap — Show or hide the minimap button")
+    ns.Print("  /fbs charslots — Toggle Character View slot equip options")
     ns.Print("  /fbs keep <itemLink or ID> — Protect an item from being suggested to sell")
     ns.Print("  /fbs unkeep <itemLink or ID> — Remove an item from Keep list")
     ns.Print("  /fbs junk <itemLink or ID> — Mark an item as unneeded/junk")
@@ -222,6 +224,14 @@ local function handleSlashCommand(msg)
         db.showMinimapButton = not db.showMinimapButton
         UI.UpdateMinimapButton()
         ns.Print("Minimap button " .. (db.showMinimapButton and "shown." or "hidden."))
+        UI.Refresh()
+    elseif cmd == "charslots" then
+        local db = ns.GetDB()
+        db.showCharacterSlotOptions = not db.showCharacterSlotOptions
+        if ns.CharacterSlots then
+            ns.CharacterSlots.Refresh()
+        end
+        ns.Print("Character View slot equip options " .. (db.showCharacterSlotOptions and "enabled." or "disabled."))
         UI.Refresh()
     elseif cmd == "keep" then
         local itemID = parseItemID(rest)
@@ -276,6 +286,9 @@ local function handleSlashCommand(msg)
         ForeverBagSweepDB = nil
         ns.GetDB()
         UI.UpdateMinimapButton()
+        if ns.CharacterSlots then
+            ns.CharacterSlots.Refresh()
+        end
         ns.Print("Settings and custom lists reset to defaults.")
         UI.Refresh()
     else
@@ -309,10 +322,16 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         ns.GetDB()
         recordCurrentCharacter()
         UI.InitMinimapButton()
+        if ns.CharacterSlots then
+            ns.CharacterSlots.Init()
+        end
         ns.Print("Loaded for WoW Forever. Click the minimap icon or type |cffffd100/fbs|r to open anytime.")
     elseif event == "PLAYER_ENTERING_WORLD" then
         recordCurrentCharacter()
         UI.InitMinimapButton()
+        if ns.CharacterSlots then
+            ns.CharacterSlots.Init()
+        end
     elseif event == "MERCHANT_SHOW" then
         ns.isAtMerchant = true
         local db = ns.GetDB()
@@ -362,6 +381,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         or event == "PLAYER_SPECIALIZATION_CHANGED" then
         if UI.IsShown() then
             UI.Refresh()
+        end
+        if ns.CharacterSlots then
+            ns.CharacterSlots.Refresh()
         end
     end
 end)
