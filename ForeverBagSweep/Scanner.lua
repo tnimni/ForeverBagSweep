@@ -146,6 +146,12 @@ local function isConsumable(classID)
     return classID == consumableClass
 end
 
+local function isCraftingReagentItem(classID, isCraftingReagentFlag)
+    local tradegoodsClass = (Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods) or 7
+    local reagentClass = (Enum and Enum.ItemClass and Enum.ItemClass.Reagent) or 5
+    return isCraftingReagentFlag == true or classID == tradegoodsClass or classID == reagentClass
+end
+
 local RECIPE_NAME_PREFIXES = {
     "^recipe:",
     "^pattern:",
@@ -233,12 +239,14 @@ function Scanner.ScanBags()
     local results = {
         sellEquipment = {},
         unneededItems = {},
+        craftingReagents = {},
         setEquipment = {},
         boeItems = {},
         specProfile = specProfile,
         keptCount = 0,
         totalSellEquipmentCopper = 0,
         totalUnneededCopper = 0,
+        totalReagentsCopper = 0,
         totalBoECopper = 0,
         grandTotalCopper = 0,
         uncachedCount = 0,
@@ -257,7 +265,7 @@ function Scanner.ScanBags()
                 local key = bagID .. ":" .. slot
 
                 local itemName, _, itemQuality, itemLevel, itemMinLevel, itemType, itemSubType,
-                    _, equipLoc, iconTexture, sellPrice, classID, subClassID, bindType =
+                    _, equipLoc, iconTexture, sellPrice, classID, subClassID, bindType, _, _, isCraftingReagentFlag =
                     Compat.GetItemInfo(itemLink or itemID)
 
                 if not itemName then
@@ -435,7 +443,18 @@ function Scanner.ScanBags()
                         table.insert(results.unneededItems, entry)
                         results.totalUnneededCopper = results.totalUnneededCopper + totalPrice
 
-                    -- 7. Optional: Outdated low-level consumables
+                    -- 8. Crafting Reagents & Trade Goods (separate tab so you can selectively sell mats)
+                    elseif isCraftingReagentItem(classID, isCraftingReagentFlag) then
+                        local subLabel = (itemSubType and itemSubType ~= "") and itemSubType or (itemType or "Reagent")
+                        if unitPrice > 0 then
+                            entry.reason = "Crafting Reagent (" .. subLabel .. ")"
+                        else
+                            entry.reason = "Crafting Reagent (" .. subLabel .. " - No vendor value)"
+                        end
+                        table.insert(results.craftingReagents, entry)
+                        results.totalReagentsCopper = results.totalReagentsCopper + totalPrice
+
+                    -- 9. Optional: Outdated low-level consumables
                     elseif db.includeOldConsumables and isConsumable(classID) and itemMinLevel and itemMinLevel > 0 then
                         if (playerLevel - itemMinLevel) >= 15 then
                             entry.reason = string.format("Outdated consumable (req lvl %d)", itemMinLevel)
@@ -459,6 +478,13 @@ function Scanner.ScanBags()
     end)
 
     table.sort(results.unneededItems, function(a, b)
+        if a.totalPrice ~= b.totalPrice then
+            return a.totalPrice > b.totalPrice
+        end
+        return a.name < b.name
+    end)
+
+    table.sort(results.craftingReagents, function(a, b)
         if a.totalPrice ~= b.totalPrice then
             return a.totalPrice > b.totalPrice
         end

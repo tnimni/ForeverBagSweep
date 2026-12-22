@@ -5,11 +5,11 @@ local Scanner = ns.Scanner
 local UI = {}
 ns.UI = UI
 
-local FRAME_WIDTH = 660
+local FRAME_WIDTH = 700
 local FRAME_HEIGHT = 520
 local ROW_HEIGHT = 42
 
-local activeTab = "sellEquipment" -- "sellEquipment" | "unneededItems" | "boeItems" | "setEquipment"
+local activeTab = "sellEquipment" -- "sellEquipment" | "unneededItems" | "craftingReagents" | "boeItems" | "setEquipment" | "suggestSet"
 local mainFrame = nil
 local rowPool = {}
 local sellingInProgress = false
@@ -18,6 +18,7 @@ local selectedBoE = {} -- [slotKey] = itemID
 local selectedForSale = {
     sellEquipment = {},
     unneededItems = {},
+    craftingReagents = {},
 }
 local pendingMailQueue = nil
 local pendingMailRecipient = nil
@@ -25,11 +26,12 @@ local pendingMailSentTotal = 0
 local syncingRecipientText = false
 
 local TAB_DEFS = {
-    { key = "sellEquipment", label = "Sell Gear",   color = { 1.0, 0.82, 0.0 } },
-    { key = "unneededItems", label = "Unneeded",    color = { 0.8, 0.8, 0.8 } },
-    { key = "boeItems",      label = "Mail BoE",    color = { 0.65, 0.5, 1.0 } },
-    { key = "setEquipment",  label = "Gear Sets",   color = { 0.3, 0.9, 0.4 } },
-    { key = "suggestSet",    label = "Suggest Set", color = { 0.2, 0.85, 1.0 } },
+    { key = "sellEquipment",    label = "Sell Gear",   color = { 1.0, 0.82, 0.0 } },
+    { key = "unneededItems",    label = "Unneeded",    color = { 0.8, 0.8, 0.8 } },
+    { key = "craftingReagents", label = "Reagents",    color = { 0.95, 0.65, 0.2 } },
+    { key = "boeItems",         label = "Mail BoE",    color = { 0.65, 0.5, 1.0 } },
+    { key = "setEquipment",     label = "Gear Sets",   color = { 0.3, 0.9, 0.4 } },
+    { key = "suggestSet",       label = "Suggest Set", color = { 0.2, 0.85, 1.0 } },
 }
 
 local function createBackdrop(frame, bgAlpha)
@@ -215,7 +217,7 @@ function UI.SellActiveTab()
         ns.Print("Open a vendor window first to sell items.")
         return
     end
-    if activeTab == "setEquipment" or activeTab == "boeItems" then
+    if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
         return
     end
 
@@ -631,11 +633,12 @@ local function updateTabVisuals(results, suggested)
     end
 
     local counts = {
-        sellEquipment = #(results.sellEquipment or {}),
-        unneededItems = #(results.unneededItems or {}),
-        boeItems      = #(results.boeItems or {}),
-        setEquipment  = #(results.setEquipment or {}),
-        suggestSet    = (suggested and suggested.swapCount) or 0,
+        sellEquipment    = #(results.sellEquipment or {}),
+        unneededItems    = #(results.unneededItems or {}),
+        craftingReagents = #(results.craftingReagents or {}),
+        boeItems         = #(results.boeItems or {}),
+        setEquipment     = #(results.setEquipment or {}),
+        suggestSet       = (suggested and suggested.swapCount) or 0,
     }
 
     for _, def in ipairs(TAB_DEFS) do
@@ -672,6 +675,7 @@ function UI.Refresh()
     pruneSelectedBoE(results.boeItems)
     pruneSelectedForSale("sellEquipment", results.sellEquipment)
     pruneSelectedForSale("unneededItems", results.unneededItems)
+    pruneSelectedForSale("craftingReagents", results.craftingReagents)
     updateTabVisuals(results, suggested)
 
     -- Update vendor / mailbox status banner
@@ -698,7 +702,7 @@ function UI.Refresh()
     end
 
     -- Show/hide Mail Bar, Sell Selection Bar, or Suggest Set Bar and adjust scroll container top anchor
-    local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems")
+    local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems" or activeTab == "craftingReagents")
     if activeTab == "boeItems" then
         mainFrame.mailBar:Show()
         mainFrame.sellBar:Hide()
@@ -748,6 +752,8 @@ function UI.Refresh()
             mainFrame.emptyText:SetText("No non-set equipment suggested to sell.")
         elseif activeTab == "unneededItems" then
             mainFrame.emptyText:SetText("No unneeded bag items found.")
+        elseif activeTab == "craftingReagents" then
+            mainFrame.emptyText:SetText("No crafting reagents or trade goods found in your bags.")
         elseif activeTab == "boeItems" then
             mainFrame.emptyText:SetText("No unbound BoE items found in your bags.")
         elseif activeTab == "suggestSet" then
@@ -1044,6 +1050,8 @@ function UI.Refresh()
             tabCopper = results.totalSellEquipmentCopper
         elseif activeTab == "unneededItems" then
             tabCopper = results.totalUnneededCopper
+        elseif activeTab == "craftingReagents" then
+            tabCopper = results.totalReagentsCopper
         end
 
         mainFrame.totalText:SetText(string.format(
@@ -1621,7 +1629,7 @@ function UI.Init()
     sellSelectAllBtn:SetPoint("LEFT", sellBar, "LEFT", 8, 0)
     sellSelectAllBtn:SetText("Select All")
     sellSelectAllBtn:SetScript("OnClick", function()
-        if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" then
+        if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
             return
         end
         local results = Scanner.ScanBags()

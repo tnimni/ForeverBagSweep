@@ -116,11 +116,13 @@ local function printChatReport()
     end
 
     ns.Print(string.format(
-        "Scan complete — Sell Gear: %d (%s) | Unneeded: %d (%s) | Unbound BoE: %d | Gear Sets: %d (protected)",
+        "Scan complete — Sell Gear: %d (%s) | Unneeded: %d (%s) | Reagents: %d (%s) | BoE: %d | Gear Sets: %d",
         #results.sellEquipment,
         Compat.FormatMoney(results.totalSellEquipmentCopper),
         #results.unneededItems,
         Compat.FormatMoney(results.totalUnneededCopper),
+        #results.craftingReagents,
+        Compat.FormatMoney(results.totalReagentsCopper),
         #results.boeItems,
         #results.setEquipment
     ))
@@ -182,6 +184,7 @@ local function printHelp()
     ns.Print("  /fbs — Toggle the ForeverBagSweep window")
     ns.Print("  /fbs scan — Print full bag scan report to chat")
     ns.Print("  /fbs boe — Open the Mail BoE tab to select and mail BoE items")
+    ns.Print("  /fbs reagents — Open the Reagents tab to sell crafting reagents")
     ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
     ns.Print("  /fbs suggest — Open the Suggest Set tab for your selected spec")
@@ -210,6 +213,8 @@ local function handleSlashCommand(msg)
         printChatReport()
     elseif cmd == "boe" or cmd == "mail" then
         UI.Show("boeItems")
+    elseif cmd == "reagents" or cmd == "mats" then
+        UI.Show("craftingReagents")
     elseif cmd == "mailto" then
         local name = (rest or ""):match("^%s*(.-)%s*$")
         if name == "" then
