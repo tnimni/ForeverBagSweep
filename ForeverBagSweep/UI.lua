@@ -1097,7 +1097,7 @@ function UI.Refresh()
     if mainFrame.sortBtn then
         local mode = db.sortMode or "value"
         local labels = { value = "Value", name = "Name", type = "Type" }
-        mainFrame.sortBtn:SetText("Sort: " .. (labels[mode] or "Value"))
+        mainFrame.sortBtn:SetText("Sort: " .. (labels[mode] or "Value") .. " v")
     end
 
     -- Sync option checkboxes
@@ -1581,6 +1581,9 @@ function UI.Init()
         if UI.HideSpecMenu then
             UI.HideSpecMenu()
         end
+        if UI.HideSortMenu then
+            UI.HideSortMenu()
+        end
     end)
     mailBar:HookScript("OnHide", function()
         acDropdown:Hide()
@@ -1661,35 +1664,15 @@ function UI.Init()
     end)
 
     local sortBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
-    sortBtn:SetSize(108, 22)
+    sortBtn:SetSize(114, 22)
     sortBtn:SetPoint("RIGHT", sellBar, "RIGHT", -8, 0)
-    sortBtn:SetText("Sort: Value")
-    sortBtn:SetScript("OnClick", function()
-        local db = ns.GetDB()
-        local cur = db.sortMode or "value"
-        if cur == "value" then
-            db.sortMode = "name"
-        elseif cur == "name" then
-            db.sortMode = "type"
-        else
-            db.sortMode = "value"
-        end
-        UI.Refresh()
+    sortBtn:SetText("Sort: Value v")
+    sortBtn:SetScript("OnClick", function(self)
+        UI.ToggleSortMenu(self)
     end)
-    sortBtn:SetScript("OnEnter", function(self)
-        if GameTooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Sort Order", 1, 1, 1)
-            GameTooltip:AddLine("Click to cycle sort mode:", 0.85, 0.85, 0.85)
-            GameTooltip:AddLine("  Value — Highest vendor gold first", 1, 0.82, 0)
-            GameTooltip:AddLine("  Name — Alphabetical (A to Z)", 1, 0.82, 0)
-            GameTooltip:AddLine("  Type — Grouped by category (Herb, Metal & Stone, Cloth, Leather, etc.)", 1, 0.82, 0, true)
-            GameTooltip:Show()
-        end
-    end)
-    sortBtn:SetScript("OnLeave", function()
-        if GameTooltip then
-            GameTooltip:Hide()
+    sellBar:HookScript("OnHide", function()
+        if UI.HideSortMenu then
+            UI.HideSortMenu()
         end
     end)
     f.sortBtn = sortBtn
@@ -1887,6 +1870,104 @@ local function hideSpecMenu()
 end
 
 UI.HideSpecMenu = hideSpecMenu
+
+-- Sort Mode dropdown menu (Value / Name / Type)
+local sortMenuFrame = nil
+local sortMenuButtons = {}
+
+local SORT_OPTIONS = {
+    { key = "value", label = "Value", desc = "Highest vendor gold first" },
+    { key = "name",  label = "Name",  desc = "Alphabetical (A to Z)" },
+    { key = "type",  label = "Type",  desc = "Grouped by category (Herb, Metal & Stone, Cloth, etc.)" },
+}
+
+local function hideSortMenu()
+    if sortMenuFrame then
+        sortMenuFrame:Hide()
+    end
+end
+
+UI.HideSortMenu = hideSortMenu
+
+function UI.ToggleSortMenu(anchorFrame)
+    if sortMenuFrame and sortMenuFrame:IsShown() then
+        hideSortMenu()
+        return
+    end
+
+    if not sortMenuFrame then
+        local m = CreateFrame("Frame", "ForeverBagSweepSortMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        m:SetFrameStrata("TOOLTIP")
+        m:SetWidth(250)
+        m:SetClampedToScreen(true)
+        m:EnableMouse(true)
+        createBackdrop(m, 0.97)
+        m:Hide()
+        sortMenuFrame = m
+    end
+
+    local currentMode = (ns.GetDB().sortMode or "value")
+    local rowH = 30
+
+    for i, opt in ipairs(SORT_OPTIONS) do
+        local btn = sortMenuButtons[i]
+        if not btn then
+            btn = CreateFrame("Button", nil, sortMenuFrame)
+            btn:SetHeight(rowH)
+
+            local sel = btn:CreateTexture(nil, "BACKGROUND")
+            sel:SetAllPoints(btn)
+            sel:SetColorTexture(0.15, 0.45, 0.65, 0.45)
+            sel:Hide()
+            btn.sel = sel
+
+            local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints(btn)
+            hl:SetColorTexture(1, 1, 1, 0.12)
+
+            local titleFS = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            titleFS:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -3)
+            titleFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+            titleFS:SetJustifyH("LEFT")
+            btn.titleFS = titleFS
+
+            local subFS = btn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            subFS:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 8, 3)
+            subFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+            subFS:SetJustifyH("LEFT")
+            subFS:SetWordWrap(false)
+            btn.subFS = subFS
+
+            sortMenuButtons[i] = btn
+        end
+
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", sortMenuFrame, "TOPLEFT", 6, -6 - (i - 1) * rowH)
+        btn:SetPoint("TOPRIGHT", sortMenuFrame, "TOPRIGHT", -6, -6 - (i - 1) * rowH)
+
+        local isSelected = (currentMode == opt.key)
+        btn.titleFS:SetText((isSelected and "|cff33ff66* " or "") .. opt.label .. (isSelected and "|r" or ""))
+        btn.subFS:SetText(opt.desc)
+        if isSelected then
+            btn.sel:Show()
+        else
+            btn.sel:Hide()
+        end
+
+        btn:SetScript("OnClick", function()
+            ns.GetDB().sortMode = opt.key
+            hideSortMenu()
+            UI.Refresh()
+        end)
+
+        btn:Show()
+    end
+
+    sortMenuFrame:SetHeight(12 + #SORT_OPTIONS * rowH)
+    sortMenuFrame:ClearAllPoints()
+    sortMenuFrame:SetPoint("TOPRIGHT", anchorFrame, "BOTTOMRIGHT", 0, -2)
+    sortMenuFrame:Show()
+end
 
 function UI.ToggleSpecMenu(anchorFrame)
     if not ns.Evaluator then
