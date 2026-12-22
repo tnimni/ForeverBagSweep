@@ -23,6 +23,7 @@ local DEFAULTS = {
     showMinimapButton = true,
     minimapAngle = 225,
     showCharacterSlotOptions = true,
+    sortMode = "value", -- "value" | "name" | "type"
     mailRecipient = "",
     maxSellQuality = 3, -- 0=Poor, 1=Common, 2=Uncommon, 3=Rare, 4=Epic
     keepItems = {},
@@ -185,6 +186,7 @@ local function printHelp()
     ns.Print("  /fbs scan — Print full bag scan report to chat")
     ns.Print("  /fbs boe — Open the Mail BoE tab to select and mail BoE items")
     ns.Print("  /fbs reagents — Open the Reagents tab to sell crafting reagents")
+    ns.Print("  /fbs sort <value|name|type> — Sort Sell Gear / Unneeded / Reagents lists")
     ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
     ns.Print("  /fbs suggest — Open the Suggest Set tab for your selected spec")
@@ -215,6 +217,15 @@ local function handleSlashCommand(msg)
         UI.Show("boeItems")
     elseif cmd == "reagents" or cmd == "mats" then
         UI.Show("craftingReagents")
+    elseif cmd == "sort" then
+        local mode = string.lower((rest or ""):match("^%s*(.-)%s*$"))
+        if mode ~= "value" and mode ~= "name" and mode ~= "type" then
+            ns.Print("Usage: /fbs sort <value | name | type>")
+            return
+        end
+        ns.GetDB().sortMode = mode
+        ns.Print("Sort order set to |cff00ccff" .. mode .. "|r.")
+        UI.Refresh()
     elseif cmd == "mailto" then
         local name = (rest or ""):match("^%s*(.-)%s*$")
         if name == "" then

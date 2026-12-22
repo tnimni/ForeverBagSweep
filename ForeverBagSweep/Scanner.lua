@@ -152,6 +152,86 @@ local function isCraftingReagentItem(classID, isCraftingReagentFlag)
     return isCraftingReagentFlag == true or classID == tradegoodsClass or classID == reagentClass
 end
 
+local TRADEGOODS_SUBCLASS_LABELS = {
+    [1]  = "Parts",
+    [2]  = "Explosives",
+    [3]  = "Devices",
+    [4]  = "Jewelcrafting",
+    [5]  = "Cloth",
+    [6]  = "Leather",
+    [7]  = "Metal & Stone",
+    [8]  = "Cooking",
+    [9]  = "Herb",
+    [10] = "Elemental",
+    [12] = "Enchanting",
+    [16] = "Inscription",
+}
+
+local function getReagentCategory(classID, subClassID, itemSubType, itemName)
+    local tradegoodsClass = (Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods) or 7
+    if classID == tradegoodsClass and subClassID and TRADEGOODS_SUBCLASS_LABELS[subClassID] then
+        return TRADEGOODS_SUBCLASS_LABELS[subClassID]
+    end
+    if itemSubType and itemSubType ~= "" then
+        local lower = string.lower(itemSubType)
+        if lower ~= "trade goods" and lower ~= "other" and lower ~= "miscellaneous" then
+            return itemSubType
+        end
+    end
+    -- Keyword fallback for items whose WoW subtype is generic ("Trade Goods" / "Other")
+    if itemName and itemName ~= "" then
+        local ln = string.lower(itemName)
+        if ln:find("ore") or ln:find("bar") or ln:find("stone") or ln:find("gem") or ln:find("diamond") or ln:find("ruby") or ln:find("sapphire") or ln:find("emerald") then
+            return "Metal & Stone"
+        elseif ln:find("herb") or ln:find("leaf") or ln:find("lotus") or ln:find("bloom") or ln:find("root") or ln:find("weed") or ln:find("moss") or ln:find("thorn") or ln:find("sage") or ln:find("kelp") or ln:find("blossom") or ln:find("thistle") then
+            return "Herb"
+        elseif ln:find("leather") or ln:find("hide") or ln:find("scale") or ln:find("pelt") then
+            return "Leather"
+        elseif ln:find("cloth") or ln:find("silk") or ln:find("wool") or ln:find("linen") or ln:find("weave") or ln:find("bolt") then
+            return "Cloth"
+        elseif ln:find("dust") or ln:find("essence") or ln:find("shard") or ln:find("crystal") then
+            return "Enchanting"
+        elseif ln:find("meat") or ln:find("flesh") or ln:find("egg") or ln:find("clam") or ln:find("spice") or ln:find("haunch") or ln:find("flank") then
+            return "Cooking"
+        elseif ln:find("elemental") or ln:find("mote") or ln:find("primal") or ln:find("heart of") or ln:find("core of") or ln:find("globe of water") then
+            return "Elemental"
+        end
+    end
+    local reagentClass = (Enum and Enum.ItemClass and Enum.ItemClass.Reagent) or 5
+    if classID == reagentClass then
+        return "Reagent"
+    end
+    return (itemSubType and itemSubType ~= "") and itemSubType or "Other"
+end
+
+local function sortEntryList(list, sortMode)
+    sortMode = sortMode or "value"
+    table.sort(list, function(a, b)
+        if sortMode == "name" then
+            if a.name ~= b.name then
+                return a.name < b.name
+            end
+            return (a.totalPrice or 0) > (b.totalPrice or 0)
+        elseif sortMode == "type" then
+            local catA = string.lower(a.category or a.itemSubType or a.itemType or "zzz")
+            local catB = string.lower(b.category or b.itemSubType or b.itemType or "zzz")
+            if catA ~= catB then
+                return catA < catB
+            end
+            if a.name ~= b.name then
+                return a.name < b.name
+            end
+            return (a.totalPrice or 0) > (b.totalPrice or 0)
+        else
+            -- Default: "value" (highest vendor value first)
+            if (a.totalPrice or 0) ~= (b.totalPrice or 0) then
+                return (a.totalPrice or 0) > (b.totalPrice or 0)
+            end
+            return a.name < b.name
+        end
+    end)
+end
+
 local RECIPE_NAME_PREFIXES = {
     "^recipe:",
     "^pattern:",
@@ -304,6 +384,7 @@ function Scanner.ScanBags()
                         equipLoc = equipLoc,
                         itemType = itemType,
                         itemSubType = itemSubType,
+                        category = (itemSubType and itemSubType ~= "") and itemSubType or (itemType or "Other"),
                         isBound = isBound,
                         isBoE = isBoE,
                         isUnusable = isUnusable or false,
@@ -445,11 +526,12 @@ function Scanner.ScanBags()
 
                     -- 8. Crafting Reagents & Trade Goods (separate tab so you can selectively sell mats)
                     elseif isCraftingReagentItem(classID, isCraftingReagentFlag) then
-                        local subLabel = (itemSubType and itemSubType ~= "") and itemSubType or (itemType or "Reagent")
+                        local subLabel = getReagentCategory(classID, subClassID, itemSubType, itemName)
+                        entry.category = subLabel
                         if unitPrice > 0 then
-                            entry.reason = "Crafting Reagent (" .. subLabel .. ")"
+                            entry.reason = "[" .. subLabel .. "] Crafting Reagent"
                         else
-                            entry.reason = "Crafting Reagent (" .. subLabel .. " - No vendor value)"
+                            entry.reason = "[" .. subLabel .. "] Crafting Reagent (No vendor value)"
                         end
                         table.insert(results.craftingReagents, entry)
                         results.totalReagentsCopper = results.totalReagentsCopper + totalPrice
@@ -469,27 +551,11 @@ function Scanner.ScanBags()
 
     results.grandTotalCopper = results.totalSellEquipmentCopper + results.totalUnneededCopper
 
-    -- Sort lists for clean readability
-    table.sort(results.sellEquipment, function(a, b)
-        if a.totalPrice ~= b.totalPrice then
-            return a.totalPrice > b.totalPrice
-        end
-        return a.name < b.name
-    end)
-
-    table.sort(results.unneededItems, function(a, b)
-        if a.totalPrice ~= b.totalPrice then
-            return a.totalPrice > b.totalPrice
-        end
-        return a.name < b.name
-    end)
-
-    table.sort(results.craftingReagents, function(a, b)
-        if a.totalPrice ~= b.totalPrice then
-            return a.totalPrice > b.totalPrice
-        end
-        return a.name < b.name
-    end)
+    -- Sort lists using user's selected sort mode ("value" | "name" | "type")
+    local sortMode = db.sortMode or "value"
+    sortEntryList(results.sellEquipment, sortMode)
+    sortEntryList(results.unneededItems, sortMode)
+    sortEntryList(results.craftingReagents, sortMode)
 
     table.sort(results.setEquipment, function(a, b)
         if a.reason ~= b.reason then

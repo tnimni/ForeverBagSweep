@@ -1093,6 +1093,13 @@ function UI.Refresh()
         end
     end
 
+    -- Sync sort button label
+    if mainFrame.sortBtn then
+        local mode = db.sortMode or "value"
+        local labels = { value = "Value", name = "Name", type = "Type" }
+        mainFrame.sortBtn:SetText("Sort: " .. (labels[mode] or "Value"))
+    end
+
     -- Sync option checkboxes
     mainFrame.boeCheck:SetChecked(db.includeBoE)
     mainFrame.consumablesCheck:SetChecked(db.includeOldConsumables)
@@ -1653,10 +1660,45 @@ function UI.Init()
         UI.Refresh()
     end)
 
+    local sortBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
+    sortBtn:SetSize(108, 22)
+    sortBtn:SetPoint("RIGHT", sellBar, "RIGHT", -8, 0)
+    sortBtn:SetText("Sort: Value")
+    sortBtn:SetScript("OnClick", function()
+        local db = ns.GetDB()
+        local cur = db.sortMode or "value"
+        if cur == "value" then
+            db.sortMode = "name"
+        elseif cur == "name" then
+            db.sortMode = "type"
+        else
+            db.sortMode = "value"
+        end
+        UI.Refresh()
+    end)
+    sortBtn:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Sort Order", 1, 1, 1)
+            GameTooltip:AddLine("Click to cycle sort mode:", 0.85, 0.85, 0.85)
+            GameTooltip:AddLine("  Value — Highest vendor gold first", 1, 0.82, 0)
+            GameTooltip:AddLine("  Name — Alphabetical (A to Z)", 1, 0.82, 0)
+            GameTooltip:AddLine("  Type — Grouped by category (Herb, Metal & Stone, Cloth, Leather, etc.)", 1, 0.82, 0, true)
+            GameTooltip:Show()
+        end
+    end)
+    sortBtn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    f.sortBtn = sortBtn
+
     local sellSelText = sellBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     sellSelText:SetPoint("LEFT", sellClearBtn, "RIGHT", 12, 0)
-    sellSelText:SetPoint("RIGHT", sellBar, "RIGHT", -10, 0)
+    sellSelText:SetPoint("RIGHT", sortBtn, "LEFT", -8, 0)
     sellSelText:SetJustifyH("LEFT")
+    sellSelText:SetWordWrap(false)
     f.sellSelText = sellSelText
 
     -- Suggest Set Bar (visible only on Suggest Set tab)
