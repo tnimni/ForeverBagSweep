@@ -419,6 +419,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             local results = Scanner.ScanBags()
             if #results.boeItems > 0 then
                 UI.Show("boeItems")
+            elseif #results.craftingReagents > 0 then
+                UI.Show("craftingReagents")
             elseif UI.IsShown() then
                 UI.Refresh()
             end
