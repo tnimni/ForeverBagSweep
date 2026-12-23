@@ -6,6 +6,7 @@ local UI = ns.UI
 
 ns.isAtMerchant = false
 ns.isAtMailbox = false
+ns.isAtBank = false
 
 -- Keybinding labels and global handler (used by Bindings.xml)
 BINDING_HEADER_FOREVERBAGSWEEP = "ForeverBagSweep"
@@ -190,6 +191,7 @@ local function printHelp()
     ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
     ns.Print("  /fbs suggest — Open the Suggest Set tab for your selected spec")
+    ns.Print("  /fbs bank — Open the Bank tab to move items between Bags and Bank")
     ns.Print("  /fbs minimap — Show or hide the minimap button")
     ns.Print("  /fbs charslots — Toggle Character View slot equip options")
     ns.Print("  /fbs spec <name|auto> — Manually set your spec (or 'auto' for talents)")
@@ -240,6 +242,8 @@ local function handleSlashCommand(msg)
         UI.Show("setEquipment")
     elseif cmd == "suggest" then
         UI.Show("suggestSet")
+    elseif cmd == "bank" then
+        UI.Show("bankTransfer")
     elseif cmd == "minimap" then
         local db = ns.GetDB()
         db.showMinimapButton = not db.showMinimapButton
@@ -371,6 +375,9 @@ eventFrame:RegisterEvent("MAIL_SHOW")
 eventFrame:RegisterEvent("MAIL_CLOSED")
 eventFrame:RegisterEvent("MAIL_SEND_SUCCESS")
 eventFrame:RegisterEvent("MAIL_FAILED")
+eventFrame:RegisterEvent("BANKFRAME_OPENED")
+eventFrame:RegisterEvent("BANKFRAME_CLOSED")
+eventFrame:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
 eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 eventFrame:RegisterEvent("EQUIPMENT_SETS_CHANGED")
 eventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
@@ -437,6 +444,20 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         UI.OnMailSendResult(true)
     elseif event == "MAIL_FAILED" then
         UI.OnMailSendResult(false)
+    elseif event == "BANKFRAME_OPENED" then
+        ns.isAtBank = true
+        if UI.IsShown() then
+            UI.Refresh()
+        end
+    elseif event == "BANKFRAME_CLOSED" then
+        ns.isAtBank = false
+        if UI.IsShown() then
+            UI.Refresh()
+        end
+    elseif event == "PLAYERBANKSLOTS_CHANGED" then
+        if UI.IsShown() then
+            UI.Refresh()
+        end
     elseif event == "BAG_UPDATE_DELAYED"
         or event == "EQUIPMENT_SETS_CHANGED"
         or event == "PLAYER_EQUIPMENT_CHANGED"

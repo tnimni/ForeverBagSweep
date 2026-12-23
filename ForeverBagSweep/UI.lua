@@ -5,20 +5,26 @@ local Scanner = ns.Scanner
 local UI = {}
 ns.UI = UI
 
-local FRAME_WIDTH = 700
+local FRAME_WIDTH = 740
 local FRAME_HEIGHT = 520
 local ROW_HEIGHT = 42
 
-local activeTab = "sellEquipment" -- "sellEquipment" | "unneededItems" | "craftingReagents" | "boeItems" | "setEquipment" | "suggestSet"
+local activeTab = "sellEquipment" -- "sellEquipment" | "unneededItems" | "craftingReagents" | "boeItems" | "setEquipment" | "suggestSet" | "bankTransfer"
 local mainFrame = nil
 local rowPool = {}
 local sellingInProgress = false
 local mailingInProgress = false
+local bankingInProgress = false
+local bankMode = "toBank" -- "toBank" (Bags -> Bank) | "toBags" (Bank -> Bags)
 local selectedBoE = {} -- [slotKey] = itemID
 local selectedForSale = {
     sellEquipment = {},
     unneededItems = {},
     craftingReagents = {},
+}
+local selectedBank = {
+    toBank = {},
+    toBags = {},
 }
 local pendingMailQueue = nil
 local pendingMailRecipient = nil
@@ -32,6 +38,7 @@ local TAB_DEFS = {
     { key = "boeItems",         label = "Mail BoE",    color = { 0.65, 0.5, 1.0 } },
     { key = "setEquipment",     label = "Gear Sets",   color = { 0.3, 0.9, 0.4 } },
     { key = "suggestSet",       label = "Suggest Set", color = { 0.2, 0.85, 1.0 } },
+    { key = "bankTransfer",     label = "Bank",        color = { 0.35, 0.75, 1.0 } },
 }
 
 local function createBackdrop(frame, bgAlpha)
@@ -669,6 +676,98 @@ function UI.EquipSuggestedSet(saveAfter)
     equipSuggestedQueue(queue, 1, 0, saveAfter, suggested.specProfile)
 end
 
+-- Bank transfer helpers (Bags -> Bank and Bank -> Bags)
+local function pruneSelectedBank(mode, list)
+    local sel = selectedBank[mode]
+    if not sel then
+        return
+    end
+    local valid = {}
+    for _, entry in ipairs(list or {}) do
+        if sel[entry.slotKey] == entry.itemID then
+            valid[entry.slotKey] = entry.itemID
+        end
+    end
+    selectedBank[mode] = valid
+end
+
+local function getSelectedBankEntries(mode, list)
+    local sel = selectedBank[mode] or {}
+    local selected = {}
+    for _, entry in ipairs(list or {}) do
+        if sel[entry.slotKey] == entry.itemID then
+            table.insert(selected, entry)
+        end
+    end
+    return selected
+end
+
+local function moveBankQueue(queue, index, movedCount, modeLabel)
+    if not ns.isAtBank or index > #queue then
+        bankingInProgress = false
+        if movedCount > 0 then
+            ns.Print(string.format("Moved %d item(s) %s.", movedCount, modeLabel))
+        end
+        UI.Refresh()
+        return
+    end
+
+    local entry = queue[index]
+    local info = Compat.GetContainerItemInfo(entry.bag, entry.slot)
+    if info and info.itemID == entry.itemID and not info.isLocked then
+        Compat.UseContainerItem(entry.bag, entry.slot)
+        movedCount = movedCount + 1
+    end
+
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.15, function()
+            moveBankQueue(queue, index + 1, movedCount, modeLabel)
+        end)
+    else
+        moveBankQueue(queue, index + 1, movedCount, modeLabel)
+    end
+end
+
+function UI.MoveSelectedBank()
+    if bankingInProgress then
+        return
+    end
+    if not ns.isAtBank then
+        ns.Print("Open your Bank first to move items between bags and bank.")
+        return
+    end
+
+    local bagIndices = (bankMode == "toBank") and Compat.GetPlayerBagIndices() or Compat.GetBankBagIndices()
+    local items = Scanner.ScanContainers(bagIndices)
+    pruneSelectedBank(bankMode, items)
+    local selected = getSelectedBankEntries(bankMode, items)
+
+    if #selected == 0 then
+        ns.Print("Select one or more items to move first.")
+        return
+    end
+
+    local queue = {}
+    for _, entry in ipairs(selected) do
+        if not entry.isLocked then
+            table.insert(queue, entry)
+            selectedBank[bankMode][entry.slotKey] = nil
+        end
+    end
+
+    if #queue == 0 then
+        ns.Print("Selected items are currently locked.")
+        return
+    end
+
+    bankingInProgress = true
+    if mainFrame and mainFrame.bankMoveBtn then
+        mainFrame.bankMoveBtn:Disable()
+    end
+    local modeLabel = (bankMode == "toBank") and "to Bank" or "to Bags"
+    moveBankQueue(queue, 1, 0, modeLabel)
+end
+
 local function updateTabVisuals(results, suggested)
     if not mainFrame or not mainFrame.tabs then
         return
@@ -686,7 +785,9 @@ local function updateTabVisuals(results, suggested)
     for _, def in ipairs(TAB_DEFS) do
         local btn = mainFrame.tabs[def.key]
         if btn then
-            if def.key == "suggestSet" then
+            if def.key == "bankTransfer" then
+                btn:SetText(def.label)
+            elseif def.key == "suggestSet" then
                 if counts.suggestSet > 0 then
                     btn:SetText(string.format("%s (%d)", def.label, counts.suggestSet))
                 else
@@ -720,15 +821,17 @@ function UI.Refresh()
     pruneSelectedForSale("craftingReagents", results.craftingReagents)
     updateTabVisuals(results, suggested)
 
-    -- Update vendor / mailbox status banner
-    if ns.isAtMerchant and ns.isAtMailbox then
+    -- Update vendor / mailbox / bank status banner
+    if ns.isAtBank then
+        mainFrame.statusText:SetText("|cff55bbffAt Bank - Bank transfer enabled|r")
+    elseif ns.isAtMerchant and ns.isAtMailbox then
         mainFrame.statusText:SetText("|cff4ce666At Vendor & Mailbox|r")
     elseif ns.isAtMerchant then
         mainFrame.statusText:SetText("|cff4ce666At Vendor - Selling enabled|r")
     elseif ns.isAtMailbox then
         mainFrame.statusText:SetText("|cff9f80ffAt Mailbox - Mailing enabled|r")
     else
-        mainFrame.statusText:SetText("|cff999999Visit a vendor to sell or a mailbox to mail BoEs|r")
+        mainFrame.statusText:SetText("|cff999999Visit a vendor, mailbox, or bank for transfers|r")
     end
 
     -- Update detected class/talent spec & stat priority line
@@ -743,9 +846,33 @@ function UI.Refresh()
         end
     end
 
-    -- Show/hide Mail Bar, Sell Selection Bar, or Suggest Set Bar and adjust scroll container top anchor
+    -- Show/hide Mail Bar, Sell Selection Bar, Suggest Set Bar, or Bank Bar
     local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems" or activeTab == "craftingReagents")
-    if activeTab == "boeItems" then
+    local bankItems, bankUncached = nil, 0
+    if activeTab == "bankTransfer" then
+        mainFrame.mailBar:Hide()
+        mainFrame.sellBar:Hide()
+        mainFrame.suggestBar:Hide()
+        mainFrame.bankBar:Show()
+        mainFrame.listContainer:ClearAllPoints()
+        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
+        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
+
+        if bankMode == "toBank" then
+            mainFrame.bankToBankBtn:LockHighlight()
+            mainFrame.bankToBagsBtn:UnlockHighlight()
+            bankItems, _, bankUncached = Scanner.ScanContainers(Compat.GetPlayerBagIndices())
+        else
+            mainFrame.bankToBankBtn:UnlockHighlight()
+            mainFrame.bankToBagsBtn:LockHighlight()
+            if ns.isAtBank then
+                bankItems, _, bankUncached = Scanner.ScanContainers(Compat.GetBankBagIndices())
+            else
+                bankItems = {}
+            end
+        end
+        pruneSelectedBank(bankMode, bankItems)
+    elseif activeTab == "boeItems" then
         mainFrame.mailBar:ClearAllPoints()
         mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -84)
         mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -14, -84)
@@ -754,6 +881,7 @@ function UI.Refresh()
         mainFrame.mailClearBtn:Show()
         mainFrame.sellBar:Hide()
         mainFrame.suggestBar:Hide()
+        mainFrame.bankBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -124)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
@@ -772,6 +900,7 @@ function UI.Refresh()
         mainFrame.mailSelectAllBtn:Hide()
         mainFrame.mailClearBtn:Hide()
         mainFrame.suggestBar:Hide()
+        mainFrame.bankBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -158)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
@@ -785,6 +914,7 @@ function UI.Refresh()
         mainFrame.mailBar:Hide()
         mainFrame.sellBar:Show()
         mainFrame.suggestBar:Hide()
+        mainFrame.bankBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
@@ -792,6 +922,7 @@ function UI.Refresh()
         mainFrame.mailBar:Hide()
         mainFrame.sellBar:Hide()
         mainFrame.suggestBar:Show()
+        mainFrame.bankBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
@@ -799,12 +930,20 @@ function UI.Refresh()
         mainFrame.mailBar:Hide()
         mainFrame.sellBar:Hide()
         mainFrame.suggestBar:Hide()
+        mainFrame.bankBar:Hide()
         mainFrame.listContainer:ClearAllPoints()
         mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -86)
         mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
     end
 
-    local list = (activeTab == "suggestSet") and (suggested and suggested.rows or {}) or (results[activeTab] or {})
+    local list
+    if activeTab == "bankTransfer" then
+        list = bankItems or {}
+    elseif activeTab == "suggestSet" then
+        list = (suggested and suggested.rows) or {}
+    else
+        list = results[activeTab] or {}
+    end
     local scrollChild = mainFrame.scrollChild
     local listWidth = mainFrame.scrollFrame:GetWidth() - 4
 
@@ -823,6 +962,14 @@ function UI.Refresh()
             mainFrame.emptyText:SetText("No unbound BoE items found in your bags.")
         elseif activeTab == "suggestSet" then
             mainFrame.emptyText:SetText("No equippable gear found to suggest for this spec.")
+        elseif activeTab == "bankTransfer" then
+            if bankMode == "toBags" and not ns.isAtBank then
+                mainFrame.emptyText:SetText("Open your Bank to view and withdraw items from your Bank.")
+            elseif bankMode == "toBags" then
+                mainFrame.emptyText:SetText("Your Bank is currently empty.")
+            else
+                mainFrame.emptyText:SetText("Your bags are currently empty.")
+            end
         else
             mainFrame.emptyText:SetText("No Equipment Manager set items currently in your bags.")
         end
@@ -843,7 +990,23 @@ function UI.Refresh()
             row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -((i - 1) * ROW_HEIGHT))
             row:Show()
 
-            if activeTab == "boeItems" then
+            if activeTab == "bankTransfer" then
+                row.selectCheck:Show()
+                row.selectCheck:Enable()
+                row.selectCheck:SetChecked(selectedBank[bankMode][entry.slotKey] == entry.itemID)
+                row.selectCheck:SetScript("OnClick", function(self)
+                    if self:GetChecked() then
+                        selectedBank[bankMode][entry.slotKey] = entry.itemID
+                    else
+                        selectedBank[bankMode][entry.slotKey] = nil
+                    end
+                    UI.Refresh()
+                end)
+                row.icon:ClearAllPoints()
+                row.icon:SetPoint("LEFT", row, "LEFT", 30, 0)
+                row.nameText:SetWidth(315)
+                row.reasonText:SetWidth(315)
+            elseif activeTab == "boeItems" then
                 row.selectCheck:Show()
                 row.selectCheck:Enable()
                 row.selectCheck:SetChecked(selectedBoE[entry.slotKey] == entry.itemID)
@@ -947,7 +1110,29 @@ function UI.Refresh()
                 reasonColor = "|cffffdf70"
             end
 
-            if activeTab == "suggestSet" then
+            if activeTab == "bankTransfer" then
+                row.reasonText:SetText("|cffbbbbbb" .. (entry.reason or "") .. "|r")
+                row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
+                row.protectedLabel:Hide()
+                row.sellBtn:Hide()
+                row.keepBtn:SetText(bankMode == "toBank" and "To Bank" or "To Bag")
+                row.keepBtn:Show()
+                if ns.isAtBank and not entry.isLocked and not bankingInProgress then
+                    row.keepBtn:Enable()
+                else
+                    row.keepBtn:Disable()
+                end
+                row.keepBtn:SetScript("OnClick", function()
+                    if ns.isAtBank and not entry.isLocked then
+                        Compat.UseContainerItem(entry.bag, entry.slot)
+                        if C_Timer and C_Timer.After then
+                            C_Timer.After(0.2, UI.Refresh)
+                        else
+                            UI.Refresh()
+                        end
+                    end
+                end)
+            elseif activeTab == "suggestSet" then
                 local slotTag = string.format("|cff00ccff[%s]|r ", entry.slotLabel or "Slot")
                 local swapBadge = ""
                 if entry.isSwap then
@@ -1048,7 +1233,31 @@ function UI.Refresh()
     end
 
     -- Footer totals & action button states
-    if activeTab == "suggestSet" then
+    mainFrame.bankMoveBtn:Hide()
+    if activeTab == "bankTransfer" then
+        local selected = getSelectedBankEntries(bankMode, list)
+        local modeTitle = (bankMode == "toBank") and "Bags -> Bank" or "Bank -> Bags"
+        mainFrame.totalText:SetText(string.format(
+            "%s   |   Selected: %d / %d item(s)",
+            modeTitle,
+            #selected,
+            #list
+        ))
+        mainFrame.sellAllBtn:Hide()
+        mainFrame.bankMoveBtn:Show()
+        mainFrame.bankMoveBtn:SetText(
+            (bankMode == "toBank")
+            and string.format("Move to Bank (%d)", #selected)
+            or string.format("Move to Bags (%d)", #selected)
+        )
+        if ns.isAtBank and #selected > 0 and not bankingInProgress then
+            mainFrame.bankMoveBtn:Enable()
+        else
+            mainFrame.bankMoveBtn:Disable()
+        end
+        mainFrame.rescanBtn:ClearAllPoints()
+        mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.bankMoveBtn, "LEFT", -8, 0)
+    elseif activeTab == "suggestSet" then
         local swaps = (suggested and suggested.swapCount) or 0
         local specLabel = (suggested and suggested.specProfile and suggested.specProfile.label) or "Spec"
         if swaps > 0 then
@@ -1183,11 +1392,15 @@ function UI.Refresh()
         end
     end
 
-    -- Sync sort button label
+    -- Sync sort button labels
+    local mode = db.sortMode or "value"
+    local sortLabels = { value = "Value", name = "Name", type = "Type" }
+    local sortLabelText = "Sort: " .. (sortLabels[mode] or "Value") .. " v"
     if mainFrame.sortBtn then
-        local mode = db.sortMode or "value"
-        local labels = { value = "Value", name = "Name", type = "Type" }
-        mainFrame.sortBtn:SetText("Sort: " .. (labels[mode] or "Value") .. " v")
+        mainFrame.sortBtn:SetText(sortLabelText)
+    end
+    if mainFrame.bankSortBtn then
+        mainFrame.bankSortBtn:SetText(sortLabelText)
     end
 
     -- Sync option checkboxes
@@ -1203,7 +1416,7 @@ function UI.Refresh()
     end
 
     -- Retry once shortly if some items were not yet cached by the game client
-    if results.uncachedCount > 0 and C_Timer and C_Timer.After then
+    if ((results.uncachedCount or 0) + (bankUncached or 0)) > 0 and C_Timer and C_Timer.After then
         C_Timer.After(0.4, function()
             if mainFrame and mainFrame:IsShown() then
                 UI.Refresh()
@@ -1815,6 +2028,72 @@ function UI.Init()
     suggestSummary:SetWordWrap(false)
     f.suggestSummary = suggestSummary
 
+    -- Bank Transfer Bar (visible only on Bank tab)
+    local bankBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    bankBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
+    bankBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
+    bankBar:SetHeight(32)
+    createBackdrop(bankBar, 0.75)
+    bankBar:Hide()
+    f.bankBar = bankBar
+
+    local bankToBankBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
+    bankToBankBtn:SetSize(102, 22)
+    bankToBankBtn:SetPoint("LEFT", bankBar, "LEFT", 8, 0)
+    bankToBankBtn:SetText("Bags -> Bank")
+    bankToBankBtn:SetScript("OnClick", function()
+        bankMode = "toBank"
+        UI.Refresh()
+    end)
+    f.bankToBankBtn = bankToBankBtn
+
+    local bankToBagsBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
+    bankToBagsBtn:SetSize(102, 22)
+    bankToBagsBtn:SetPoint("LEFT", bankToBankBtn, "RIGHT", 6, 0)
+    bankToBagsBtn:SetText("Bank -> Bags")
+    bankToBagsBtn:SetScript("OnClick", function()
+        bankMode = "toBags"
+        UI.Refresh()
+    end)
+    f.bankToBagsBtn = bankToBagsBtn
+
+    local bankSelectAllBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
+    bankSelectAllBtn:SetSize(74, 22)
+    bankSelectAllBtn:SetPoint("LEFT", bankToBagsBtn, "RIGHT", 12, 0)
+    bankSelectAllBtn:SetText("Select All")
+    bankSelectAllBtn:SetScript("OnClick", function()
+        local bagIndices = (bankMode == "toBank") and Compat.GetPlayerBagIndices()
+            or (ns.isAtBank and Compat.GetBankBagIndices() or {})
+        local items = Scanner.ScanContainers(bagIndices)
+        for _, entry in ipairs(items) do
+            selectedBank[bankMode][entry.slotKey] = entry.itemID
+        end
+        UI.Refresh()
+    end)
+
+    local bankClearBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
+    bankClearBtn:SetSize(54, 22)
+    bankClearBtn:SetPoint("LEFT", bankSelectAllBtn, "RIGHT", 6, 0)
+    bankClearBtn:SetText("Clear")
+    bankClearBtn:SetScript("OnClick", function()
+        selectedBank[bankMode] = {}
+        UI.Refresh()
+    end)
+
+    local bankSortBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
+    bankSortBtn:SetSize(114, 22)
+    bankSortBtn:SetPoint("RIGHT", bankBar, "RIGHT", -8, 0)
+    bankSortBtn:SetText("Sort: Value v")
+    bankSortBtn:SetScript("OnClick", function(self)
+        UI.ToggleSortMenu(self)
+    end)
+    bankBar:HookScript("OnHide", function()
+        if UI.HideSortMenu then
+            UI.HideSortMenu()
+        end
+    end)
+    f.bankSortBtn = bankSortBtn
+
     -- Scroll container box
     local listContainer = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
     listContainer:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -70)
@@ -1919,6 +2198,14 @@ function UI.Init()
     sellAllBtn:SetText("Sell All Tab")
     sellAllBtn:SetScript("OnClick", UI.SellActiveTab)
     f.sellAllBtn = sellAllBtn
+
+    local bankMoveBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    bankMoveBtn:SetSize(138, 24)
+    bankMoveBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 14)
+    bankMoveBtn:SetText("Move to Bank (0)")
+    bankMoveBtn:SetScript("OnClick", UI.MoveSelectedBank)
+    bankMoveBtn:Hide()
+    f.bankMoveBtn = bankMoveBtn
 
     local rescanBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     rescanBtn:SetSize(76, 24)

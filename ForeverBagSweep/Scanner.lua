@@ -577,3 +577,84 @@ function Scanner.ScanBags()
     ns.lastScan = results
     return results
 end
+
+-- Scan an arbitrary list of container indices (player bags or bank containers)
+-- for the Bank Transfer tab (Bags -> Bank and Bank -> Bags).
+function Scanner.ScanContainers(bagIndices)
+    local db = ns.GetDB()
+    local byBagSlot, byItemID = Scanner.BuildEquipmentSetIndex()
+    local items = {}
+    local totalCopper = 0
+    local uncachedCount = 0
+
+    for _, bagID in ipairs(bagIndices or {}) do
+        local numSlots = Compat.GetContainerNumSlots(bagID)
+        for slot = 1, numSlots do
+            local info = Compat.GetContainerItemInfo(bagID, slot)
+            if info and info.itemID then
+                local itemID = info.itemID
+                local itemLink = info.hyperlink
+                local stackCount = info.stackCount or 1
+                local key = bagID .. ":" .. slot
+
+                local itemName, _, itemQuality, itemLevel, itemMinLevel, itemType, itemSubType,
+                    _, equipLoc, iconTexture, sellPrice, classID, subClassID, _, _, _, isCraftingReagentFlag =
+                    Compat.GetItemInfo(itemLink or itemID)
+
+                if not itemName then
+                    uncachedCount = uncachedCount + 1
+                    if C_Item and C_Item.RequestLoadItemDataByID then
+                        C_Item.RequestLoadItemDataByID(itemID)
+                    end
+                else
+                    local quality = info.quality ~= nil and info.quality or (itemQuality or 1)
+                    local detailedIlvl = Compat.GetDetailedItemLevelInfo(itemLink or itemID) or itemLevel or 0
+                    local unitPrice = (info.hasNoValue and 0) or (sellPrice or 0)
+                    local totalPrice = unitPrice * stackCount
+                    local equippable = isEquippableGear(equipLoc, classID)
+                    local setNames = byBagSlot[key] or (equippable and byItemID[itemID] or nil)
+
+                    local category
+                    if isCraftingReagentItem(classID, isCraftingReagentFlag) then
+                        category = getReagentCategory(classID, subClassID, itemSubType, itemName)
+                    else
+                        category = (itemSubType and itemSubType ~= "") and itemSubType or (itemType or "Other")
+                    end
+
+                    local reason = "[" .. category .. "]"
+                    if setNames and #setNames > 0 then
+                        reason = reason .. "  |cff4ce666Set: " .. table.concat(setNames, ", ") .. "|r"
+                    end
+
+                    table.insert(items, {
+                        bag = bagID,
+                        slot = slot,
+                        slotKey = key,
+                        itemID = itemID,
+                        name = itemName,
+                        link = itemLink or itemName,
+                        icon = info.iconFileID or iconTexture,
+                        quality = quality,
+                        ilvl = detailedIlvl,
+                        minLevel = itemMinLevel or 0,
+                        stackCount = stackCount,
+                        unitPrice = unitPrice,
+                        totalPrice = totalPrice,
+                        equipLoc = equipLoc,
+                        itemType = itemType,
+                        itemSubType = itemSubType,
+                        category = category,
+                        isLocked = info.isLocked or false,
+                        isEquippable = equippable,
+                        setNames = setNames,
+                        reason = reason,
+                    })
+                    totalCopper = totalCopper + totalPrice
+                end
+            end
+        end
+    end
+
+    sortEntryList(items, db.sortMode or "value")
+    return items, totalCopper, uncachedCount
+end

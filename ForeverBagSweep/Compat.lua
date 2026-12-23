@@ -173,6 +173,42 @@ function Compat.GetPlayerBagIndices()
     return bags
 end
 
+-- Bank container indices (Main Bank + equipped Bank Bags + Reagent Bank if unlocked)
+function Compat.GetBankBagIndices()
+    local bags = {}
+    local seen = {}
+    local function addBag(id)
+        if id ~= nil and not seen[id] then
+            if Compat.GetContainerNumSlots(id) > 0 then
+                seen[id] = true
+                table.insert(bags, id)
+            end
+        end
+    end
+
+    addBag((Enum and Enum.BagIndex and Enum.BagIndex.Bank) or BANK_CONTAINER or -1)
+
+    if Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1 then
+        for i = 1, 7 do
+            addBag(Enum.BagIndex["BankBag_" .. i])
+        end
+    else
+        local firstBank = (NUM_BAG_SLOTS or 4) + 1
+        local numBankBags = NUM_BANKBAGSLOTS or 7
+        for bagID = firstBank, firstBank + numBankBags - 1 do
+            if not (Enum and Enum.BagIndex and bagID == Enum.BagIndex.ReagentBag) then
+                addBag(bagID)
+            end
+        end
+    end
+
+    if IsReagentBankUnlocked and IsReagentBankUnlocked() then
+        addBag((Enum and Enum.BagIndex and Enum.BagIndex.Reagentbank) or REAGENTBANK_CONTAINER or -3)
+    end
+
+    return bags
+end
+
 -- Detect whether a bag item cannot be used/equipped by the player by scanning
 -- Blizzard tooltip red requirement lines (armor/weapon proficiency, class, race,
 -- level, profession, reputation, already known, etc.).
