@@ -74,6 +74,23 @@ function Compat.ClearCursor()
     end
 end
 
+-- Safely equip an item from a bag slot even while a vendor/bank/mailbox frame is open
+-- (never uses UseContainerItem, which would sell/deposit instead of equipping).
+function Compat.EquipBagItem(bagID, slot)
+    if InCombatLockdown and InCombatLockdown() then
+        return false, "combat"
+    end
+    Compat.ClearCursor()
+    Compat.PickupContainerItem(bagID, slot)
+    if AutoEquipCursorItem then
+        AutoEquipCursorItem()
+        Compat.ClearCursor()
+        return true
+    end
+    Compat.ClearCursor()
+    return false, "unavailable"
+end
+
 function Compat.GetMaxMailAttachments()
     return ATTACHMENTS_MAX_SEND or 12
 end

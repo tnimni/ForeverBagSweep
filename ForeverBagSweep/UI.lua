@@ -786,10 +786,17 @@ local function createRow(parent, index)
     row.reasonText = reasonText
 
     local priceText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    priceText:SetPoint("RIGHT", row, "RIGHT", -132, 0)
-    priceText:SetWidth(90)
+    priceText:SetPoint("RIGHT", row, "RIGHT", -186, 0)
+    priceText:SetWidth(86)
     priceText:SetJustifyH("RIGHT")
     row.priceText = priceText
+
+    local equipBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    equipBtn:SetSize(52, 22)
+    equipBtn:SetPoint("RIGHT", row, "RIGHT", -128, 0)
+    equipBtn:SetText("Equip")
+    equipBtn:Hide()
+    row.equipBtn = equipBtn
 
     local actionBtn1 = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
     actionBtn1:SetSize(56, 22)
@@ -1132,14 +1139,14 @@ function UI.Refresh()
                 row.selectCheck:Show()
                 row.icon:ClearAllPoints()
                 row.icon:SetPoint("LEFT", row, "LEFT", 32, 0)
-                row.nameText:SetWidth(318)
-                row.reasonText:SetWidth(318)
+                row.nameText:SetWidth(272)
+                row.reasonText:SetWidth(272)
             else
                 row.selectCheck:Hide()
                 row.icon:ClearAllPoints()
                 row.icon:SetPoint("LEFT", row, "LEFT", 10, 0)
-                row.nameText:SetWidth(340)
-                row.reasonText:SetWidth(340)
+                row.nameText:SetWidth(294)
+                row.reasonText:SetWidth(294)
             end
 
             local isUpgrade = (not entry.isUnusable) and entry.eval and entry.eval.status == "upgrade"
@@ -1202,6 +1209,30 @@ function UI.Refresh()
             end
 
             local reasonColor = isUpgrade and "|cff66ff88" or (isSidegrade and "|cffffdf70" or "|cff9ea8b8")
+
+            row.equipBtn:Hide()
+
+            local function setupRowEquipButton(targetBtn, itemEntry)
+                targetBtn:SetText("Equip")
+                targetBtn:Show()
+                if (not itemEntry.isUnusable) and (not itemEntry.isLocked) and not (InCombatLockdown and InCombatLockdown()) then
+                    targetBtn:Enable()
+                else
+                    targetBtn:Disable()
+                end
+                targetBtn:SetScript("OnClick", function()
+                    local ok, err = Compat.EquipBagItem(itemEntry.bag, itemEntry.slot)
+                    if not ok and err == "combat" then
+                        ns.Print("Cannot equip items while in combat.")
+                        return
+                    end
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0.25, UI.Refresh)
+                    else
+                        UI.Refresh()
+                    end
+                end)
+            end
 
             if activeTab == "bankTransfer" then
                 row.reasonText:SetText("|cff9ea8b8" .. (entry.reason or "") .. "|r")
@@ -1266,16 +1297,20 @@ function UI.Refresh()
             elseif activeTab == "setEquipment" then
                 row.reasonText:SetText(unusablePrefix .. "|cff4ce666" .. (entry.reason or "In Equipment Set") .. "|r")
                 row.priceText:SetText("")
-                row.actionBtn1:Hide()
                 row.actionBtn2:Hide()
                 row.statusBadge:SetText("|cff4ce666Protected|r")
                 row.statusBadge:Show()
+                setupRowEquipButton(row.actionBtn1, entry)
             elseif activeTab == "boeItems" then
                 local boeColor = isUpgrade and "|cff66ff88" or (isSidegrade and "|cffffdf70" or "|cffb59eff")
                 row.reasonText:SetText(unusablePrefix .. boeColor .. (entry.reason or "BoE") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.statusBadge:Hide()
-                row.actionBtn1:Hide()
+                if entry.isEquippable then
+                    setupRowEquipButton(row.actionBtn1, entry)
+                else
+                    row.actionBtn1:Hide()
+                end
                 row.actionBtn2:SetText("Keep")
                 row.actionBtn2:Enable()
                 row.actionBtn2:Show()
@@ -1290,6 +1325,9 @@ function UI.Refresh()
                 row.reasonText:SetText(unusablePrefix .. reasonColor .. (entry.reason or "") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
                 row.statusBadge:Hide()
+                if entry.isEquippable then
+                    setupRowEquipButton(row.equipBtn, entry)
+                end
                 row.actionBtn1:SetText("Sell")
                 row.actionBtn1:Show()
                 row.actionBtn2:SetText("Keep")
@@ -2186,11 +2224,11 @@ function UI.Init()
     colItem:SetText("ITEM & DETAILS")
 
     local colVal = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    colVal:SetPoint("RIGHT", colHeader, "RIGHT", -156, 0)
+    colVal:SetPoint("RIGHT", colHeader, "RIGHT", -208, 0)
     colVal:SetText("VALUE")
 
     local colAct = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    colAct:SetPoint("RIGHT", colHeader, "RIGHT", -40, 0)
+    colAct:SetPoint("RIGHT", colHeader, "RIGHT", -60, 0)
     colAct:SetText("ACTION")
     f.colHeader = colHeader
 
