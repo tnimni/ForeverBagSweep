@@ -2,6 +2,10 @@
 
 A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans your bags to suggest equipment to sell, protects all Equipment Manager set gear, lists unneeded bag items, and lets you select and mail unbound BoE items.
 
+## Screenshots
+
+![ForeverBagSweep - Sell Equipment](screenshots/sell-gear.png)
+
 ## Features
 
 - **Sell Gear Tab**: Finds equippable gear in your bags that is **not** part of any Equipment Manager set, displaying item level, comparison against your currently equipped slot, and vendor value. Unbound BoE items and Epic+ gear are excluded from vendor suggestions by default for safety.
