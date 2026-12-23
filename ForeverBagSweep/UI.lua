@@ -5,16 +5,18 @@ local Scanner = ns.Scanner
 local UI = {}
 ns.UI = UI
 
-local FRAME_WIDTH = 740
-local FRAME_HEIGHT = 520
-local ROW_HEIGHT = 42
+local FRAME_WIDTH = 840
+local FRAME_HEIGHT = 560
+local SIDEBAR_WIDTH = 176
+local ROW_HEIGHT = 46
 
-local activeTab = "sellEquipment" -- "sellEquipment" | "unneededItems" | "craftingReagents" | "boeItems" | "setEquipment" | "suggestSet" | "bankTransfer"
+local activeTab = "sellEquipment" -- "sellEquipment" | "unneededItems" | "craftingReagents" | "boeItems" | "bankTransfer" | "suggestSet" | "setEquipment" | "settings"
 local mainFrame = nil
 local rowPool = {}
 local sellingInProgress = false
 local mailingInProgress = false
 local bankingInProgress = false
+local equippingInProgress = false
 local bankMode = "toBank" -- "toBank" (Bags -> Bank) | "toBags" (Bank -> Bags)
 local selectedBoE = {} -- [slotKey] = itemID
 local selectedForSale = {
@@ -28,167 +30,111 @@ local selectedBank = {
 }
 local pendingMailQueue = nil
 local pendingMailRecipient = nil
+local pendingMailLabel = "BoE"
 local pendingMailSentTotal = 0
 local syncingRecipientText = false
 
-local TAB_DEFS = {
-    { key = "sellEquipment",    label = "Sell Gear",   color = { 1.0, 0.82, 0.0 } },
-    { key = "unneededItems",    label = "Unneeded",    color = { 0.8, 0.8, 0.8 } },
-    { key = "craftingReagents", label = "Reagents",    color = { 0.95, 0.65, 0.2 } },
-    { key = "boeItems",         label = "Mail BoE",    color = { 0.65, 0.5, 1.0 } },
-    { key = "setEquipment",     label = "Gear Sets",   color = { 0.3, 0.9, 0.4 } },
-    { key = "suggestSet",       label = "Suggest Set", color = { 0.2, 0.85, 1.0 } },
-    { key = "bankTransfer",     label = "Bank",        color = { 0.35, 0.75, 1.0 } },
+local NAV_GROUPS = {
+    {
+        header = "SELL & CLEANUP",
+        items = {
+            {
+                key = "sellEquipment",
+                label = "Sell Gear",
+                color = { 1.0, 0.82, 0.0 },
+                title = "Sell Equipment",
+                subtitle = "Gear not in any Equipment Set. Green upgrades are automatically skipped by Sell All.",
+            },
+            {
+                key = "unneededItems",
+                label = "Unneeded",
+                color = { 0.78, 0.78, 0.82 },
+                title = "Unneeded Items",
+                subtitle = "Grey junk, unsellable trash, unusable recipes/patterns, and custom junk items.",
+            },
+            {
+                key = "craftingReagents",
+                label = "Reagents",
+                color = { 0.95, 0.65, 0.2 },
+                title = "Crafting Reagents",
+                subtitle = "Select herbs, ore, cloth, leather, or mats to sell at a vendor or mail to an alt.",
+            },
+        },
+    },
+    {
+        header = "MAIL & BANK",
+        items = {
+            {
+                key = "boeItems",
+                label = "Mail BoE",
+                color = { 0.68, 0.52, 1.0 },
+                title = "Mail Unbound BoE Items",
+                subtitle = "Unbound Bind-on-Equip gear and tradeable recipes ready to attach or mail in batches of 12.",
+            },
+            {
+                key = "bankTransfer",
+                label = "Bank Transfer",
+                color = { 0.35, 0.78, 1.0 },
+                title = "Bank Transfer",
+                subtitle = "Move items between your Bags and Bank when talking to a banker.",
+            },
+        },
+    },
+    {
+        header = "GEAR & SETS",
+        items = {
+            {
+                key = "suggestSet",
+                label = "Suggest Set",
+                color = { 0.2, 0.88, 0.95 },
+                title = "Suggested Set for Selected Spec",
+                subtitle = "Best combination of your equipped gear and bag items (including Equip effects) for your spec.",
+            },
+            {
+                key = "setEquipment",
+                label = "Gear Sets",
+                color = { 0.3, 0.9, 0.45 },
+                title = "Protected Equipment Sets",
+                subtitle = "Bag items saved in Blizzard's Equipment Manager — always protected from selling.",
+            },
+        },
+    },
 }
 
-local function createBackdrop(frame, bgAlpha)
+local NAV_META = {
+    settings = {
+        key = "settings",
+        label = "Settings",
+        color = { 0.65, 0.75, 0.85 },
+        title = "ForeverBagSweep Settings",
+        subtitle = "Customize automatic opening, item filters, Character View options, and gear quality caps.",
+    },
+}
+for _, group in ipairs(NAV_GROUPS) do
+    for _, item in ipairs(group.items) do
+        NAV_META[item.key] = item
+    end
+end
+
+local function createPanelBackdrop(frame, r, g, b, a, edgeSize)
     if BackdropTemplateMixin and not frame.SetBackdrop then
         Mixin(frame, BackdropTemplateMixin)
     end
     if frame.SetBackdrop then
         frame:SetBackdrop({
-            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
             tile = true,
-            tileSize = 32,
-            edgeSize = 16,
-            insets = { left = 4, right = 4, top = 4, bottom = 4 },
+            tileSize = 16,
+            edgeSize = edgeSize or 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
         })
-        frame:SetBackdropColor(0.06, 0.06, 0.08, bgAlpha or 0.94)
+        frame:SetBackdropColor(r or 0.06, g or 0.07, b or 0.10, a or 0.96)
+        frame:SetBackdropBorderColor(0.28, 0.32, 0.40, 0.9)
     end
 end
 
-local function createRow(parent, index)
-    local row = CreateFrame("Frame", nil, parent)
-    row:SetHeight(ROW_HEIGHT)
-    row:EnableMouse(true)
-
-    local bg = row:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(row)
-    if index % 2 == 0 then
-        bg:SetColorTexture(1, 1, 1, 0.04)
-    else
-        bg:SetColorTexture(1, 1, 1, 0.01)
-    end
-    row.bg = bg
-
-    local highlight = row:CreateTexture(nil, "HIGHLIGHT")
-    highlight:SetAllPoints(row)
-    highlight:SetColorTexture(1, 1, 1, 0.08)
-
-    local selectCheck = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
-    selectCheck:SetSize(22, 22)
-    selectCheck:SetPoint("LEFT", row, "LEFT", 4, 0)
-    selectCheck:Hide()
-    row.selectCheck = selectCheck
-
-    local icon = row:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(30, 30)
-    icon:SetPoint("LEFT", row, "LEFT", 6, 0)
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    row.icon = icon
-
-    local stackText = row:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
-    stackText:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
-    row.stackText = stackText
-
-    local nameText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    nameText:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, -1)
-    nameText:SetWidth(290)
-    nameText:SetJustifyH("LEFT")
-    nameText:SetWordWrap(false)
-    row.nameText = nameText
-
-    local reasonText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    reasonText:SetPoint("BOTTOMLEFT", icon, "BOTTOMRIGHT", 8, 1)
-    reasonText:SetWidth(290)
-    reasonText:SetJustifyH("LEFT")
-    reasonText:SetWordWrap(false)
-    row.reasonText = reasonText
-
-    local priceText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    priceText:SetPoint("RIGHT", row, "RIGHT", -122, 0)
-    priceText:SetWidth(95)
-    priceText:SetJustifyH("RIGHT")
-    row.priceText = priceText
-
-    local sellBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    sellBtn:SetSize(52, 22)
-    sellBtn:SetPoint("RIGHT", row, "RIGHT", -62, 0)
-    sellBtn:SetText("Sell")
-    row.sellBtn = sellBtn
-
-    local keepBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    keepBtn:SetSize(52, 22)
-    keepBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-    keepBtn:SetText("Keep")
-    row.keepBtn = keepBtn
-
-    local protectedLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    protectedLabel:SetPoint("RIGHT", row, "RIGHT", -10, 0)
-    protectedLabel:SetText("|cff4ce666Protected|r")
-    protectedLabel:Hide()
-    row.protectedLabel = protectedLabel
-
-    row:SetScript("OnEnter", function(self)
-        if self.entry and GameTooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            if self.entry.bag ~= nil and self.entry.slot ~= nil and GameTooltip.SetBagItem then
-                GameTooltip:SetBagItem(self.entry.bag, self.entry.slot)
-            elseif self.entry.invSlot and GameTooltip.SetInventoryItem then
-                GameTooltip:SetInventoryItem("player", self.entry.invSlot)
-            elseif self.entry.link then
-                GameTooltip:SetHyperlink(self.entry.link)
-            end
-            if self.entry.eval and self.entry.eval.tooltipLines then
-                GameTooltip:AddLine(" ")
-                for _, line in ipairs(self.entry.eval.tooltipLines) do
-                    GameTooltip:AddLine(line, 0.9, 0.9, 0.9, true)
-                end
-            end
-            GameTooltip:Show()
-        end
-    end)
-
-    row:SetScript("OnLeave", function()
-        if GameTooltip then
-            GameTooltip:Hide()
-        end
-    end)
-
-    return row
-end
-
--- Safely sells a queue of entries one by one
-local function sellQueue(queue, index, soldCount, totalCopper)
-    if not ns.isAtMerchant or index > #queue then
-        sellingInProgress = false
-        if soldCount > 0 then
-            ns.Print(string.format("Sold %d item(s) for %s.", soldCount, Compat.FormatMoney(totalCopper)))
-        end
-        UI.Refresh()
-        return
-    end
-
-    local entry = queue[index]
-    local info = Compat.GetContainerItemInfo(entry.bag, entry.slot)
-
-    -- Re-verify item is still in the exact slot and not locked before selling
-    if info and info.itemID == entry.itemID and not info.isLocked then
-        Compat.UseContainerItem(entry.bag, entry.slot)
-        soldCount = soldCount + 1
-        totalCopper = totalCopper + (entry.totalPrice or 0)
-    end
-
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.15, function()
-            sellQueue(queue, index + 1, soldCount, totalCopper)
-        end)
-    else
-        sellQueue(queue, index + 1, soldCount, totalCopper)
-    end
-end
-
+-- Selection helpers
 local function isSelectableForTab(tabKey, entry)
     if tabKey == "craftingReagents" then
         return (entry.totalPrice > 0) or (not entry.isBound)
@@ -223,64 +169,6 @@ local function getSelectedForSaleEntries(tabKey, list)
     return selected, totalCopper
 end
 
-function UI.SellActiveTab()
-    if sellingInProgress then
-        return
-    end
-    if not ns.isAtMerchant then
-        ns.Print("Open a vendor window first to sell items.")
-        return
-    end
-    if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
-        return
-    end
-
-    local results = Scanner.ScanBags()
-    local list = results[activeTab] or {}
-    pruneSelectedForSale(activeTab, list)
-    local selected = getSelectedForSaleEntries(activeTab, list)
-
-    local queue = {}
-    local skippedUpgrades = 0
-
-    if #selected > 0 then
-        -- Sell explicitly selected items
-        for _, entry in ipairs(selected) do
-            if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
-                table.insert(queue, entry)
-                selectedForSale[activeTab][entry.slotKey] = nil
-            end
-        end
-    else
-        -- No items checked: sell all vendorable non-upgrade items in tab
-        for _, entry in ipairs(list) do
-            if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
-                if entry.eval and entry.eval.status == "upgrade" then
-                    skippedUpgrades = skippedUpgrades + 1
-                else
-                    table.insert(queue, entry)
-                end
-            end
-        end
-    end
-
-    if skippedUpgrades > 0 then
-        ns.Print(string.format("Skipped %d upgrade item(s) for safety (check its box or use the row Sell button to override).", skippedUpgrades))
-    end
-
-    if #queue == 0 then
-        ns.Print("No vendorable items to sell in this tab.")
-        return
-    end
-
-    sellingInProgress = true
-    if mainFrame and mainFrame.sellAllBtn then
-        mainFrame.sellAllBtn:Disable()
-    end
-    sellQueue(queue, 1, 0, 0)
-end
-
--- Mail helpers for BoE items
 local function pruneSelectedBoE(boeList)
     local valid = {}
     for _, entry in ipairs(boeList or {}) do
@@ -303,6 +191,115 @@ local function getSelectedBoEEntries(boeList)
     return selected, totalCopper
 end
 
+local function pruneSelectedBank(mode, list)
+    local sel = selectedBank[mode]
+    if not sel then
+        return
+    end
+    local valid = {}
+    for _, entry in ipairs(list or {}) do
+        if sel[entry.slotKey] == entry.itemID then
+            valid[entry.slotKey] = entry.itemID
+        end
+    end
+    selectedBank[mode] = valid
+end
+
+local function getSelectedBankEntries(mode, list)
+    local sel = selectedBank[mode] or {}
+    local selected = {}
+    for _, entry in ipairs(list or {}) do
+        if sel[entry.slotKey] == entry.itemID then
+            table.insert(selected, entry)
+        end
+    end
+    return selected
+end
+
+-- Vendor selling queue
+local function sellQueue(queue, index, soldCount, totalCopper)
+    if not ns.isAtMerchant or index > #queue then
+        sellingInProgress = false
+        if soldCount > 0 then
+            ns.Print(string.format("Sold %d item(s) for %s.", soldCount, Compat.FormatMoney(totalCopper)))
+        end
+        UI.Refresh()
+        return
+    end
+
+    local entry = queue[index]
+    local info = Compat.GetContainerItemInfo(entry.bag, entry.slot)
+    if info and info.itemID == entry.itemID and not info.isLocked then
+        Compat.UseContainerItem(entry.bag, entry.slot)
+        soldCount = soldCount + 1
+        totalCopper = totalCopper + (entry.totalPrice or 0)
+    end
+
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.15, function()
+            sellQueue(queue, index + 1, soldCount, totalCopper)
+        end)
+    else
+        sellQueue(queue, index + 1, soldCount, totalCopper)
+    end
+end
+
+function UI.SellActiveTab()
+    if sellingInProgress then
+        return
+    end
+    if not ns.isAtMerchant then
+        ns.Print("Open a vendor window first to sell items.")
+        return
+    end
+    if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
+        return
+    end
+
+    local results = Scanner.ScanBags()
+    local list = results[activeTab] or {}
+    pruneSelectedForSale(activeTab, list)
+    local selected = getSelectedForSaleEntries(activeTab, list)
+
+    local queue = {}
+    local skippedUpgrades = 0
+
+    if #selected > 0 then
+        for _, entry in ipairs(selected) do
+            if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
+                table.insert(queue, entry)
+                selectedForSale[activeTab][entry.slotKey] = nil
+            end
+        end
+    else
+        for _, entry in ipairs(list) do
+            if entry.totalPrice > 0 and not entry.isLocked and not entry.setNames then
+                if entry.eval and entry.eval.status == "upgrade" then
+                    skippedUpgrades = skippedUpgrades + 1
+                else
+                    table.insert(queue, entry)
+                end
+            end
+        end
+    end
+
+    if skippedUpgrades > 0 then
+        ns.Print(string.format("Skipped %d upgrade item(s) for safety (check its box or click Sell on the row to override).", skippedUpgrades))
+    end
+
+    if #queue == 0 then
+        ns.Print("No vendorable items to sell in this view.")
+        return
+    end
+
+    sellingInProgress = true
+    if mainFrame and mainFrame.primaryBtn then
+        mainFrame.primaryBtn:Disable()
+    end
+    sellQueue(queue, 1, 0, 0)
+end
+
+-- Mailing helpers (BoE & Reagents)
 local function ensureSendMailTabOpen()
     if MailFrameTab_OnClick then
         MailFrameTab_OnClick(nil, 2)
@@ -341,8 +338,6 @@ local function attachEntriesToMail(entries, maxToAttach)
 
     return attached
 end
-
-local pendingMailLabel = "BoE"
 
 local function sendNextMailBatch()
     if not ns.isAtMailbox or not pendingMailQueue or #pendingMailQueue == 0 then
@@ -477,7 +472,6 @@ function UI.AttachSelectedBoE()
     if skippedBound > 0 then
         ns.Print(string.format("Skipped %d soulbound reagent(s) that cannot be mailed.", skippedBound))
     end
-
     if #selected == 0 then
         ns.Print("Select one or more unbound " .. label .. " items first.")
         return
@@ -528,7 +522,6 @@ function UI.SendSelectedBoE()
     if skippedBound > 0 then
         ns.Print(string.format("Skipped %d soulbound reagent(s) that cannot be mailed.", skippedBound))
     end
-
     if #selected == 0 then
         ns.Print("Select one or more unbound " .. label .. " items first.")
         return
@@ -553,9 +546,7 @@ function UI.SendSelectedBoE()
     sendNextMailBatch()
 end
 
--- Equip & Save helpers for Suggested Set tab
-local equippingInProgress = false
-
+-- Suggested Set equip & save helpers
 local function equipSingleSuggestedRow(entry, onDone)
     if InCombatLockdown and InCombatLockdown() then
         ns.Print("Cannot swap equipment while in combat.")
@@ -676,32 +667,7 @@ function UI.EquipSuggestedSet(saveAfter)
     equipSuggestedQueue(queue, 1, 0, saveAfter, suggested.specProfile)
 end
 
--- Bank transfer helpers (Bags -> Bank and Bank -> Bags)
-local function pruneSelectedBank(mode, list)
-    local sel = selectedBank[mode]
-    if not sel then
-        return
-    end
-    local valid = {}
-    for _, entry in ipairs(list or {}) do
-        if sel[entry.slotKey] == entry.itemID then
-            valid[entry.slotKey] = entry.itemID
-        end
-    end
-    selectedBank[mode] = valid
-end
-
-local function getSelectedBankEntries(mode, list)
-    local sel = selectedBank[mode] or {}
-    local selected = {}
-    for _, entry in ipairs(list or {}) do
-        if sel[entry.slotKey] == entry.itemID then
-            table.insert(selected, entry)
-        end
-    end
-    return selected
-end
-
+-- Bank transfer queue
 local function moveBankQueue(queue, index, movedCount, modeLabel)
     if not ns.isAtBank or index > #queue then
         bankingInProgress = false
@@ -761,15 +727,119 @@ function UI.MoveSelectedBank()
     end
 
     bankingInProgress = true
-    if mainFrame and mainFrame.bankMoveBtn then
-        mainFrame.bankMoveBtn:Disable()
+    if mainFrame and mainFrame.primaryBtn then
+        mainFrame.primaryBtn:Disable()
     end
     local modeLabel = (bankMode == "toBank") and "to Bank" or "to Bags"
     moveBankQueue(queue, 1, 0, modeLabel)
 end
 
-local function updateTabVisuals(results, suggested)
-    if not mainFrame or not mainFrame.tabs then
+-- Row pool factory
+local function createRow(parent, index)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(ROW_HEIGHT)
+    row:EnableMouse(true)
+
+    local bg = row:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(row)
+    row.bg = bg
+
+    local accent = row:CreateTexture(nil, "ARTWORK")
+    accent:SetWidth(3)
+    accent:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -2)
+    accent:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 2)
+    accent:Hide()
+    row.accent = accent
+
+    local highlight = row:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints(row)
+    highlight:SetColorTexture(1, 1, 1, 0.07)
+
+    local selectCheck = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+    selectCheck:SetSize(22, 22)
+    selectCheck:SetPoint("LEFT", row, "LEFT", 6, 0)
+    selectCheck:Hide()
+    row.selectCheck = selectCheck
+
+    local icon = row:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(32, 32)
+    icon:SetPoint("LEFT", row, "LEFT", 10, 0)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.icon = icon
+
+    local stackText = row:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    stackText:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
+    row.stackText = stackText
+
+    local nameText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    nameText:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, -2)
+    nameText:SetWidth(335)
+    nameText:SetJustifyH("LEFT")
+    nameText:SetWordWrap(false)
+    row.nameText = nameText
+
+    local reasonText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    reasonText:SetPoint("BOTTOMLEFT", icon, "BOTTOMRIGHT", 10, 2)
+    reasonText:SetWidth(335)
+    reasonText:SetJustifyH("LEFT")
+    reasonText:SetWordWrap(false)
+    row.reasonText = reasonText
+
+    local priceText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    priceText:SetPoint("RIGHT", row, "RIGHT", -132, 0)
+    priceText:SetWidth(90)
+    priceText:SetJustifyH("RIGHT")
+    row.priceText = priceText
+
+    local actionBtn1 = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    actionBtn1:SetSize(56, 22)
+    actionBtn1:SetPoint("RIGHT", row, "RIGHT", -68, 0)
+    actionBtn1:SetText("Sell")
+    row.actionBtn1 = actionBtn1
+
+    local actionBtn2 = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    actionBtn2:SetSize(58, 22)
+    actionBtn2:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+    actionBtn2:SetText("Keep")
+    row.actionBtn2 = actionBtn2
+
+    local statusBadge = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    statusBadge:SetPoint("RIGHT", row, "RIGHT", -12, 0)
+    statusBadge:Hide()
+    row.statusBadge = statusBadge
+
+    row:SetScript("OnEnter", function(self)
+        if self.entry and GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            if self.entry.bag ~= nil and self.entry.slot ~= nil and GameTooltip.SetBagItem then
+                GameTooltip:SetBagItem(self.entry.bag, self.entry.slot)
+            elseif self.entry.invSlot and GameTooltip.SetInventoryItem then
+                GameTooltip:SetInventoryItem("player", self.entry.invSlot)
+            elseif self.entry.link then
+                GameTooltip:SetHyperlink(self.entry.link)
+            end
+            if self.entry.eval and self.entry.eval.tooltipLines then
+                GameTooltip:AddLine(" ")
+                for _, line in ipairs(self.entry.eval.tooltipLines) do
+                    GameTooltip:AddLine(line, 0.9, 0.9, 0.9, true)
+                end
+            end
+            GameTooltip:Show()
+        end
+    end)
+
+    row:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+
+    return row
+end
+
+-- Update sidebar navigation states & count badges
+local function updateSidebarVisuals(results, suggested)
+    if not mainFrame or not mainFrame.navButtons then
         return
     end
 
@@ -782,27 +852,53 @@ local function updateTabVisuals(results, suggested)
         suggestSet       = (suggested and suggested.swapCount) or 0,
     }
 
-    for _, def in ipairs(TAB_DEFS) do
-        local btn = mainFrame.tabs[def.key]
-        if btn then
-            if def.key == "bankTransfer" then
-                btn:SetText(def.label)
-            elseif def.key == "suggestSet" then
-                if counts.suggestSet > 0 then
-                    btn:SetText(string.format("%s (%d)", def.label, counts.suggestSet))
+    for key, btn in pairs(mainFrame.navButtons) do
+        local isSelected = (activeTab == key)
+        if isSelected then
+            btn.activeBg:Show()
+            btn.accent:SetAlpha(1.0)
+            btn.labelFS:SetTextColor(1, 1, 1)
+        else
+            btn.activeBg:Hide()
+            btn.accent:SetAlpha(0.28)
+            btn.labelFS:SetTextColor(0.76, 0.80, 0.86)
+        end
+
+        if btn.countFS then
+            local c = counts[key]
+            if c ~= nil then
+                if c > 0 then
+                    btn.countFS:SetText(tostring(c))
+                    btn.countFS:SetTextColor(isSelected and 1 or 0.72, isSelected and 0.9 or 0.76, isSelected and 0.4 or 0.82)
                 else
-                    btn:SetText(def.label)
+                    btn.countFS:SetText("0")
+                    btn.countFS:SetTextColor(0.42, 0.45, 0.50)
                 end
             else
-                btn:SetText(string.format("%s (%d)", def.label, counts[def.key] or 0))
+                btn.countFS:SetText("")
             end
-            if activeTab == def.key then
-                btn:LockHighlight()
-                btn.activeBar:Show()
-            else
-                btn:UnlockHighlight()
-                btn.activeBar:Hide()
-            end
+        end
+    end
+end
+
+local function refreshSettingsPanel(db)
+    if not mainFrame or not mainFrame.settingsPanel then
+        return
+    end
+    local sp = mainFrame.settingsPanel
+    sp.boeCheck:SetChecked(db.includeBoE)
+    sp.consumablesCheck:SetChecked(db.includeOldConsumables)
+    sp.autoVendorCheck:SetChecked(db.autoOpenAtVendor)
+    sp.autoMailCheck:SetChecked(db.autoOpenAtMailbox)
+    sp.minimapCheck:SetChecked(db.showMinimapButton)
+    sp.charSlotsCheck:SetChecked(db.showCharacterSlotOptions)
+
+    local maxQ = db.maxSellQuality or 3
+    for q, btn in pairs(sp.qualityButtons) do
+        if q == maxQ then
+            btn:LockHighlight()
+        else
+            btn:UnlockHighlight()
         end
     end
 end
@@ -819,45 +915,104 @@ function UI.Refresh()
     pruneSelectedForSale("sellEquipment", results.sellEquipment)
     pruneSelectedForSale("unneededItems", results.unneededItems)
     pruneSelectedForSale("craftingReagents", results.craftingReagents)
-    updateTabVisuals(results, suggested)
+    updateSidebarVisuals(results, suggested)
 
-    -- Update vendor / mailbox / bank status banner
+    -- Header location badge
     if ns.isAtBank then
-        mainFrame.statusText:SetText("|cff55bbffAt Bank - Bank transfer enabled|r")
+        mainFrame.statusText:SetText("|cff55bbffAt Bank — Transfers Ready|r")
     elseif ns.isAtMerchant and ns.isAtMailbox then
         mainFrame.statusText:SetText("|cff4ce666At Vendor & Mailbox|r")
     elseif ns.isAtMerchant then
-        mainFrame.statusText:SetText("|cff4ce666At Vendor - Selling enabled|r")
+        mainFrame.statusText:SetText("|cff4ce666At Vendor — Selling Ready|r")
     elseif ns.isAtMailbox then
-        mainFrame.statusText:SetText("|cff9f80ffAt Mailbox - Mailing enabled|r")
+        mainFrame.statusText:SetText("|cffb59effAt Mailbox — Mailing Ready|r")
     else
-        mainFrame.statusText:SetText("|cff999999Visit a vendor, mailbox, or bank for transfers|r")
+        mainFrame.statusText:SetText("|cff8e98a8Browsing Bags (visit vendor, mailbox, or bank to act)|r")
     end
 
-    -- Update detected class/talent spec & stat priority line
-    if mainFrame.specBtn and mainFrame.specText then
-        if results.specProfile then
-            local modeSuffix = results.specProfile.isManual and " *" or ""
-            mainFrame.specBtn:SetText(results.specProfile.label .. modeSuffix .. " v")
-            mainFrame.specText:SetText("|cffaaaaaaPriority:|r " .. results.specProfile.priority)
-        else
-            mainFrame.specBtn:SetText("Spec: Auto v")
-            mainFrame.specText:SetText("")
-        end
+    -- Header spec button & priority
+    if results.specProfile then
+        local modeSuffix = results.specProfile.isManual and " *" or ""
+        mainFrame.specBtn:SetText(results.specProfile.label .. modeSuffix .. " v")
+        mainFrame.specText:SetText("|cff8e98a8Priority:|r " .. results.specProfile.priority)
+    else
+        mainFrame.specBtn:SetText("Spec: Auto v")
+        mainFrame.specText:SetText("")
     end
 
-    -- Show/hide Mail Bar, Sell Selection Bar, Suggest Set Bar, or Bank Bar
+    -- View title & plain-English helper line
+    local meta = NAV_META[activeTab] or NAV_META.sellEquipment
+    mainFrame.viewTitle:SetText(meta.title)
+    mainFrame.viewSubtitle:SetText(meta.subtitle)
+
+    -- Sync Sort labels
+    local sortMode = db.sortMode or "value"
+    local sortLabels = { value = "Value", name = "Name", type = "Type" }
+    local sortText = "Sort: " .. (sortLabels[sortMode] or "Value") .. " v"
+    mainFrame.sortBtn:SetText(sortText)
+    mainFrame.bankSortBtn:SetText(sortText)
+
+    -- Hide all context bars first
+    mainFrame.sellBar:Hide()
+    mainFrame.mailBar:Hide()
+    mainFrame.suggestBar:Hide()
+    mainFrame.bankBar:Hide()
+    mainFrame.settingsPanel:Hide()
+
+    -- Dedicated Settings view
+    if activeTab == "settings" then
+        mainFrame.colHeader:Hide()
+        mainFrame.listContainer:Hide()
+        mainFrame.footerBar:Hide()
+        mainFrame.settingsPanel:Show()
+        refreshSettingsPanel(db)
+        return
+    end
+
+    mainFrame.colHeader:Show()
+    mainFrame.listContainer:Show()
+    mainFrame.footerBar:Show()
+
     local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems" or activeTab == "craftingReagents")
     local bankItems, bankUncached = nil, 0
-    if activeTab == "bankTransfer" then
-        mainFrame.mailBar:Hide()
-        mainFrame.sellBar:Hide()
-        mainFrame.suggestBar:Hide()
-        mainFrame.bankBar:Show()
-        mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
-        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
+    local listTopOffset = -52
 
+    if activeTab == "boeItems" then
+        mainFrame.mailBar:ClearAllPoints()
+        mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 12, -52)
+        mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame.contentPanel, "TOPRIGHT", -12, -52)
+        mainFrame.mailBar:Show()
+        mainFrame.mailSelectAllBtn:Show()
+        mainFrame.mailClearBtn:Show()
+        listTopOffset = -94
+        if not mainFrame.recipientBox:HasFocus() then
+            syncingRecipientText = true
+            mainFrame.recipientBox:SetText(db.mailRecipient or "")
+            syncingRecipientText = false
+        end
+    elseif activeTab == "craftingReagents" then
+        mainFrame.sellBar:Show()
+        mainFrame.mailBar:ClearAllPoints()
+        mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 12, -88)
+        mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame.contentPanel, "TOPRIGHT", -12, -88)
+        mainFrame.mailBar:Show()
+        mainFrame.mailSelectAllBtn:Hide()
+        mainFrame.mailClearBtn:Hide()
+        listTopOffset = -130
+        if not mainFrame.recipientBox:HasFocus() then
+            syncingRecipientText = true
+            mainFrame.recipientBox:SetText(db.mailRecipient or "")
+            syncingRecipientText = false
+        end
+    elseif isSellTab then
+        mainFrame.sellBar:Show()
+        listTopOffset = -92
+    elseif activeTab == "suggestSet" then
+        mainFrame.suggestBar:Show()
+        listTopOffset = -92
+    elseif activeTab == "bankTransfer" then
+        mainFrame.bankBar:Show()
+        listTopOffset = -92
         if bankMode == "toBank" then
             mainFrame.bankToBankBtn:LockHighlight()
             mainFrame.bankToBagsBtn:UnlockHighlight()
@@ -872,69 +1027,15 @@ function UI.Refresh()
             end
         end
         pruneSelectedBank(bankMode, bankItems)
-    elseif activeTab == "boeItems" then
-        mainFrame.mailBar:ClearAllPoints()
-        mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -84)
-        mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -14, -84)
-        mainFrame.mailBar:Show()
-        mainFrame.mailSelectAllBtn:Show()
-        mainFrame.mailClearBtn:Show()
-        mainFrame.sellBar:Hide()
-        mainFrame.suggestBar:Hide()
-        mainFrame.bankBar:Hide()
-        mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -124)
-        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
-
-        if not mainFrame.recipientBox:HasFocus() then
-            syncingRecipientText = true
-            mainFrame.recipientBox:SetText(db.mailRecipient or "")
-            syncingRecipientText = false
-        end
-    elseif activeTab == "craftingReagents" then
-        mainFrame.sellBar:Show()
-        mainFrame.mailBar:ClearAllPoints()
-        mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -118)
-        mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -14, -118)
-        mainFrame.mailBar:Show()
-        mainFrame.mailSelectAllBtn:Hide()
-        mainFrame.mailClearBtn:Hide()
-        mainFrame.suggestBar:Hide()
-        mainFrame.bankBar:Hide()
-        mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -158)
-        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
-
-        if not mainFrame.recipientBox:HasFocus() then
-            syncingRecipientText = true
-            mainFrame.recipientBox:SetText(db.mailRecipient or "")
-            syncingRecipientText = false
-        end
-    elseif isSellTab then
-        mainFrame.mailBar:Hide()
-        mainFrame.sellBar:Show()
-        mainFrame.suggestBar:Hide()
-        mainFrame.bankBar:Hide()
-        mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
-        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
-    elseif activeTab == "suggestSet" then
-        mainFrame.mailBar:Hide()
-        mainFrame.sellBar:Hide()
-        mainFrame.suggestBar:Show()
-        mainFrame.bankBar:Hide()
-        mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -120)
-        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
-    else
-        mainFrame.mailBar:Hide()
-        mainFrame.sellBar:Hide()
-        mainFrame.suggestBar:Hide()
-        mainFrame.bankBar:Hide()
-        mainFrame.listContainer:ClearAllPoints()
-        mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -86)
-        mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 78)
     end
+
+    mainFrame.colHeader:ClearAllPoints()
+    mainFrame.colHeader:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 14, listTopOffset)
+    mainFrame.colHeader:SetPoint("TOPRIGHT", mainFrame.contentPanel, "TOPRIGHT", -14, listTopOffset)
+
+    mainFrame.listContainer:ClearAllPoints()
+    mainFrame.listContainer:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 12, listTopOffset - 20)
+    mainFrame.listContainer:SetPoint("BOTTOMRIGHT", mainFrame.contentPanel, "BOTTOMRIGHT", -12, 46)
 
     local list
     if activeTab == "bankTransfer" then
@@ -944,6 +1045,7 @@ function UI.Refresh()
     else
         list = results[activeTab] or {}
     end
+
     local scrollChild = mainFrame.scrollChild
     local listWidth = mainFrame.scrollFrame:GetWidth() - 4
 
@@ -953,25 +1055,25 @@ function UI.Refresh()
 
     if #list == 0 then
         if activeTab == "sellEquipment" then
-            mainFrame.emptyText:SetText("No non-set equipment suggested to sell.")
+            mainFrame.emptyText:SetText("All clear — no non-set equipment suggested to sell.")
         elseif activeTab == "unneededItems" then
-            mainFrame.emptyText:SetText("No unneeded bag items found.")
+            mainFrame.emptyText:SetText("All clear — no junk or unusable recipes found.")
         elseif activeTab == "craftingReagents" then
             mainFrame.emptyText:SetText("No crafting reagents or trade goods found in your bags.")
         elseif activeTab == "boeItems" then
-            mainFrame.emptyText:SetText("No unbound BoE items found in your bags.")
+            mainFrame.emptyText:SetText("No unbound BoE items or tradeable recipes found.")
         elseif activeTab == "suggestSet" then
             mainFrame.emptyText:SetText("No equippable gear found to suggest for this spec.")
         elseif activeTab == "bankTransfer" then
             if bankMode == "toBags" and not ns.isAtBank then
-                mainFrame.emptyText:SetText("Open your Bank to view and withdraw items from your Bank.")
+                mainFrame.emptyText:SetText("Talk to a Banker to browse and withdraw items from your Bank.")
             elseif bankMode == "toBags" then
                 mainFrame.emptyText:SetText("Your Bank is currently empty.")
             else
                 mainFrame.emptyText:SetText("Your bags are currently empty.")
             end
         else
-            mainFrame.emptyText:SetText("No Equipment Manager set items currently in your bags.")
+            mainFrame.emptyText:SetText("No Equipment Manager set items are currently sitting in your bags.")
         end
         mainFrame.emptyText:Show()
         scrollChild:SetHeight(1)
@@ -990,9 +1092,9 @@ function UI.Refresh()
             row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -((i - 1) * ROW_HEIGHT))
             row:Show()
 
+            local showCheckbox = false
             if activeTab == "bankTransfer" then
-                row.selectCheck:Show()
-                row.selectCheck:Enable()
+                showCheckbox = true
                 row.selectCheck:SetChecked(selectedBank[bankMode][entry.slotKey] == entry.itemID)
                 row.selectCheck:SetScript("OnClick", function(self)
                     if self:GetChecked() then
@@ -1002,13 +1104,8 @@ function UI.Refresh()
                     end
                     UI.Refresh()
                 end)
-                row.icon:ClearAllPoints()
-                row.icon:SetPoint("LEFT", row, "LEFT", 30, 0)
-                row.nameText:SetWidth(315)
-                row.reasonText:SetWidth(315)
             elseif activeTab == "boeItems" then
-                row.selectCheck:Show()
-                row.selectCheck:Enable()
+                showCheckbox = true
                 row.selectCheck:SetChecked(selectedBoE[entry.slotKey] == entry.itemID)
                 row.selectCheck:SetScript("OnClick", function(self)
                     if self:GetChecked() then
@@ -1018,36 +1115,31 @@ function UI.Refresh()
                     end
                     UI.Refresh()
                 end)
+            elseif isSellTab and isSelectableForTab(activeTab, entry) then
+                showCheckbox = true
+                row.selectCheck:SetChecked(selectedForSale[activeTab][entry.slotKey] == entry.itemID)
+                row.selectCheck:SetScript("OnClick", function(self)
+                    if self:GetChecked() then
+                        selectedForSale[activeTab][entry.slotKey] = entry.itemID
+                    else
+                        selectedForSale[activeTab][entry.slotKey] = nil
+                    end
+                    UI.Refresh()
+                end)
+            end
+
+            if showCheckbox then
+                row.selectCheck:Show()
                 row.icon:ClearAllPoints()
-                row.icon:SetPoint("LEFT", row, "LEFT", 30, 0)
-                row.nameText:SetWidth(275)
-                row.reasonText:SetWidth(275)
-            elseif isSellTab then
-                if isSelectableForTab(activeTab, entry) then
-                    row.selectCheck:Show()
-                    row.selectCheck:Enable()
-                    row.selectCheck:SetChecked(selectedForSale[activeTab][entry.slotKey] == entry.itemID)
-                    row.selectCheck:SetScript("OnClick", function(self)
-                        if self:GetChecked() then
-                            selectedForSale[activeTab][entry.slotKey] = entry.itemID
-                        else
-                            selectedForSale[activeTab][entry.slotKey] = nil
-                        end
-                        UI.Refresh()
-                    end)
-                else
-                    row.selectCheck:Hide()
-                end
-                row.icon:ClearAllPoints()
-                row.icon:SetPoint("LEFT", row, "LEFT", 30, 0)
-                row.nameText:SetWidth(275)
-                row.reasonText:SetWidth(275)
+                row.icon:SetPoint("LEFT", row, "LEFT", 32, 0)
+                row.nameText:SetWidth(318)
+                row.reasonText:SetWidth(318)
             else
                 row.selectCheck:Hide()
                 row.icon:ClearAllPoints()
-                row.icon:SetPoint("LEFT", row, "LEFT", 6, 0)
-                row.nameText:SetWidth(295)
-                row.reasonText:SetWidth(295)
+                row.icon:SetPoint("LEFT", row, "LEFT", 10, 0)
+                row.nameText:SetWidth(340)
+                row.reasonText:SetWidth(340)
             end
 
             local isUpgrade = (not entry.isUnusable) and entry.eval and entry.eval.status == "upgrade"
@@ -1056,17 +1148,23 @@ function UI.Refresh()
             row.icon:SetTexture(entry.icon or 134400)
             if entry.isUnusable then
                 row.icon:SetVertexColor(1.0, 0.35, 0.35)
-                row.bg:SetColorTexture(0.65, 0.12, 0.12, 0.16)
-            elseif isUpgrade then
+                row.bg:SetColorTexture(0.55, 0.12, 0.12, 0.14)
+                row.accent:SetColorTexture(0.95, 0.25, 0.25, 0.95)
+                row.accent:Show()
+            elseif isUpgrade or (activeTab == "suggestSet" and entry.isSwap) then
                 row.icon:SetVertexColor(1.0, 1.0, 1.0)
-                row.bg:SetColorTexture(0.12, 0.55, 0.22, 0.18)
+                row.bg:SetColorTexture(0.10, 0.45, 0.20, 0.16)
+                row.accent:SetColorTexture(0.20, 0.92, 0.42, 0.95)
+                row.accent:Show()
+            elseif activeTab == "setEquipment" then
+                row.icon:SetVertexColor(1.0, 1.0, 1.0)
+                row.bg:SetColorTexture(1, 1, 1, (i % 2 == 0) and 0.04 or 0.015)
+                row.accent:SetColorTexture(0.30, 0.90, 0.45, 0.80)
+                row.accent:Show()
             else
                 row.icon:SetVertexColor(1.0, 1.0, 1.0)
-                if i % 2 == 0 then
-                    row.bg:SetColorTexture(1, 1, 1, 0.04)
-                else
-                    row.bg:SetColorTexture(1, 1, 1, 0.01)
-                end
+                row.bg:SetColorTexture(1, 1, 1, (i % 2 == 0) and 0.04 or 0.015)
+                row.accent:Hide()
             end
 
             if entry.stackCount and entry.stackCount > 1 then
@@ -1078,7 +1176,7 @@ function UI.Refresh()
 
             local displayName = entry.link or entry.name
             if entry.isEquippable and entry.ilvl and entry.ilvl > 0 then
-                displayName = displayName .. string.format(" |cffaaaaaa(ilvl %d)|r", entry.ilvl)
+                displayName = displayName .. string.format(" |cff8e98a8(ilvl %d)|r", entry.ilvl)
             end
             if entry.isUnusable then
                 displayName = displayName .. " |cffff4040[Can't Use]|r"
@@ -1103,26 +1201,21 @@ function UI.Refresh()
                 end
             end
 
-            local reasonColor = "|cffbbbbbb"
-            if isUpgrade then
-                reasonColor = "|cff66ff88"
-            elseif isSidegrade then
-                reasonColor = "|cffffdf70"
-            end
+            local reasonColor = isUpgrade and "|cff66ff88" or (isSidegrade and "|cffffdf70" or "|cff9ea8b8")
 
             if activeTab == "bankTransfer" then
-                row.reasonText:SetText("|cffbbbbbb" .. (entry.reason or "") .. "|r")
+                row.reasonText:SetText("|cff9ea8b8" .. (entry.reason or "") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
-                row.protectedLabel:Hide()
-                row.sellBtn:Hide()
-                row.keepBtn:SetText(bankMode == "toBank" and "To Bank" or "To Bag")
-                row.keepBtn:Show()
+                row.statusBadge:Hide()
+                row.actionBtn1:Hide()
+                row.actionBtn2:SetText(bankMode == "toBank" and "To Bank" or "To Bag")
+                row.actionBtn2:Show()
                 if ns.isAtBank and not entry.isLocked and not bankingInProgress then
-                    row.keepBtn:Enable()
+                    row.actionBtn2:Enable()
                 else
-                    row.keepBtn:Disable()
+                    row.actionBtn2:Disable()
                 end
-                row.keepBtn:SetScript("OnClick", function()
+                row.actionBtn2:SetScript("OnClick", function()
                     if ns.isAtBank and not entry.isLocked then
                         Compat.UseContainerItem(entry.bag, entry.slot)
                         if C_Timer and C_Timer.After then
@@ -1142,22 +1235,21 @@ function UI.Refresh()
                     if entry.isBoE then
                         swapBadge = swapBadge .. " |cffff9900[BoE]|r"
                     end
-                    row.bg:SetColorTexture(0.12, 0.55, 0.22, 0.18)
                 end
                 row.nameText:SetText(slotTag .. displayName .. swapBadge)
-                row.reasonText:SetText((entry.isSwap and "|cff66ff88" or "|cffaaaaaa") .. (entry.reason or "") .. "|r")
+                row.reasonText:SetText((entry.isSwap and "|cff66ff88" or "|cff8e98a8") .. (entry.reason or "") .. "|r")
                 row.priceText:SetText("")
-                row.sellBtn:Hide()
+                row.actionBtn1:Hide()
                 if entry.isSwap then
-                    row.protectedLabel:Hide()
-                    row.keepBtn:SetText("Equip")
-                    row.keepBtn:Show()
+                    row.statusBadge:Hide()
+                    row.actionBtn2:SetText("Equip")
+                    row.actionBtn2:Show()
                     if equippingInProgress or (InCombatLockdown and InCombatLockdown()) then
-                        row.keepBtn:Disable()
+                        row.actionBtn2:Disable()
                     else
-                        row.keepBtn:Enable()
+                        row.actionBtn2:Enable()
                     end
-                    row.keepBtn:SetScript("OnClick", function()
+                    row.actionBtn2:SetScript("OnClick", function()
                         equipSingleSuggestedRow(entry, function()
                             if C_Timer and C_Timer.After then
                                 C_Timer.After(0.2, UI.Refresh)
@@ -1167,28 +1259,27 @@ function UI.Refresh()
                         end)
                     end)
                 else
-                    row.keepBtn:Hide()
-                    row.protectedLabel:SetText("|cff4ce666Equipped|r")
-                    row.protectedLabel:Show()
+                    row.actionBtn2:Hide()
+                    row.statusBadge:SetText("|cff4ce666Equipped|r")
+                    row.statusBadge:Show()
                 end
             elseif activeTab == "setEquipment" then
                 row.reasonText:SetText(unusablePrefix .. "|cff4ce666" .. (entry.reason or "In Equipment Set") .. "|r")
                 row.priceText:SetText("")
-                row.sellBtn:Hide()
-                row.keepBtn:Hide()
-                row.protectedLabel:SetText("|cff4ce666Protected|r")
-                row.protectedLabel:Show()
+                row.actionBtn1:Hide()
+                row.actionBtn2:Hide()
+                row.statusBadge:SetText("|cff4ce666Protected|r")
+                row.statusBadge:Show()
             elseif activeTab == "boeItems" then
                 local boeColor = isUpgrade and "|cff66ff88" or (isSidegrade and "|cffffdf70" or "|cffb59eff")
                 row.reasonText:SetText(unusablePrefix .. boeColor .. (entry.reason or "BoE") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
-                row.protectedLabel:Hide()
-                row.sellBtn:Hide()
-                row.keepBtn:SetText("Keep")
-                row.keepBtn:Enable()
-                row.keepBtn:Show()
-
-                row.keepBtn:SetScript("OnClick", function()
+                row.statusBadge:Hide()
+                row.actionBtn1:Hide()
+                row.actionBtn2:SetText("Keep")
+                row.actionBtn2:Enable()
+                row.actionBtn2:Show()
+                row.actionBtn2:SetScript("OnClick", function()
                     db.keepItems[entry.itemID] = true
                     db.junkItems[entry.itemID] = nil
                     selectedBoE[entry.slotKey] = nil
@@ -1198,19 +1289,20 @@ function UI.Refresh()
             else
                 row.reasonText:SetText(unusablePrefix .. reasonColor .. (entry.reason or "") .. "|r")
                 row.priceText:SetText(Compat.FormatMoney(entry.totalPrice))
-                row.protectedLabel:Hide()
-                row.sellBtn:Show()
-                row.keepBtn:SetText("Keep")
-                row.keepBtn:Enable()
-                row.keepBtn:Show()
+                row.statusBadge:Hide()
+                row.actionBtn1:SetText("Sell")
+                row.actionBtn1:Show()
+                row.actionBtn2:SetText("Keep")
+                row.actionBtn2:Enable()
+                row.actionBtn2:Show()
 
                 if ns.isAtMerchant and entry.totalPrice > 0 and not entry.isLocked and not sellingInProgress then
-                    row.sellBtn:Enable()
+                    row.actionBtn1:Enable()
                 else
-                    row.sellBtn:Disable()
+                    row.actionBtn1:Disable()
                 end
 
-                row.sellBtn:SetScript("OnClick", function()
+                row.actionBtn1:SetScript("OnClick", function()
                     if ns.isAtMerchant and not entry.isLocked then
                         Compat.UseContainerItem(entry.bag, entry.slot)
                         if C_Timer and C_Timer.After then
@@ -1221,7 +1313,7 @@ function UI.Refresh()
                     end
                 end)
 
-                row.keepBtn:SetScript("OnClick", function()
+                row.actionBtn2:SetScript("OnClick", function()
                     db.keepItems[entry.itemID] = true
                     db.junkItems[entry.itemID] = nil
                     ns.Print("Added " .. (entry.link or entry.name) .. " to your Keep list (protected).")
@@ -1232,31 +1324,29 @@ function UI.Refresh()
         scrollChild:SetHeight(#list * ROW_HEIGHT)
     end
 
-    -- Footer totals & action button states
-    mainFrame.bankMoveBtn:Hide()
+    -- Footer bar & primary action button
+    mainFrame.primaryBtn:Hide()
+    mainFrame.rescanBtn:ClearAllPoints()
+    mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.footerBar, "RIGHT", -10, 0)
+
     if activeTab == "bankTransfer" then
         local selected = getSelectedBankEntries(bankMode, list)
         local modeTitle = (bankMode == "toBank") and "Bags -> Bank" or "Bank -> Bags"
-        mainFrame.totalText:SetText(string.format(
-            "%s   |   Selected: %d / %d item(s)",
-            modeTitle,
-            #selected,
-            #list
-        ))
-        mainFrame.sellAllBtn:Hide()
-        mainFrame.bankMoveBtn:Show()
-        mainFrame.bankMoveBtn:SetText(
+        mainFrame.totalText:SetText(string.format("%s   |   Selected: %d / %d item(s)", modeTitle, #selected, #list))
+        mainFrame.primaryBtn:SetText(
             (bankMode == "toBank")
             and string.format("Move to Bank (%d)", #selected)
             or string.format("Move to Bags (%d)", #selected)
         )
+        mainFrame.primaryBtn:SetScript("OnClick", UI.MoveSelectedBank)
+        mainFrame.primaryBtn:Show()
         if ns.isAtBank and #selected > 0 and not bankingInProgress then
-            mainFrame.bankMoveBtn:Enable()
+            mainFrame.primaryBtn:Enable()
         else
-            mainFrame.bankMoveBtn:Disable()
+            mainFrame.primaryBtn:Disable()
         end
         mainFrame.rescanBtn:ClearAllPoints()
-        mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.bankMoveBtn, "LEFT", -8, 0)
+        mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.primaryBtn, "LEFT", -8, 0)
     elseif activeTab == "suggestSet" then
         local swaps = (suggested and suggested.swapCount) or 0
         local specLabel = (suggested and suggested.specProfile and suggested.specProfile.label) or "Spec"
@@ -1264,7 +1354,7 @@ function UI.Refresh()
             local gainStr = (suggested.totalPctGain and suggested.totalPctGain > 0)
                 and string.format(" (+%d%% overall)", suggested.totalPctGain) or ""
             mainFrame.suggestSummary:SetText(string.format(
-                "|cff33ff66%d bag swap(s)|r suggested for |cff00ccff%s|r%s",
+                "|cff33ff66%d bag swap(s)|r recommended for |cff00ccff%s|r%s",
                 swaps, specLabel, gainStr
             ))
             if equippingInProgress or (InCombatLockdown and InCombatLockdown()) then
@@ -1276,48 +1366,31 @@ function UI.Refresh()
             mainFrame.suggestSummary:SetText("|cff4ce666All equipped slots are already optimal for " .. specLabel .. "!|r")
             mainFrame.equipSetBtn:Disable()
         end
-
         if C_EquipmentSet and not equippingInProgress and not (InCombatLockdown and InCombatLockdown()) then
             mainFrame.saveSetBtn:Enable()
         else
             mainFrame.saveSetBtn:Disable()
         end
-
-        mainFrame.totalText:SetText(string.format(
-            "Suggested Set: %d slot(s)   |   Swaps from bags: %d",
-            #(suggested and suggested.rows or {}),
-            swaps
-        ))
-        mainFrame.sellAllBtn:Hide()
-        mainFrame.rescanBtn:ClearAllPoints()
-        mainFrame.rescanBtn:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 14)
+        mainFrame.totalText:SetText(string.format("Evaluated %d slots   |   Bag swaps: %d", #(suggested and suggested.rows or {}), swaps))
     elseif activeTab == "boeItems" then
         local selected, selectedCopper = getSelectedBoEEntries(results.boeItems)
         mainFrame.totalText:SetText(string.format(
             "Selected: %d / %d BoE   |   Vendor Value: %s",
-            #selected,
-            #(results.boeItems or {}),
-            Compat.FormatMoney(selectedCopper)
+            #selected, #(results.boeItems or {}), Compat.FormatMoney(selectedCopper)
         ))
-
-        local hasSelection = #selected > 0
         local hasRecipient = ((db.mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
-
-        if ns.isAtMailbox and hasSelection and not mailingInProgress then
+        if ns.isAtMailbox and #selected > 0 and not mailingInProgress then
             mainFrame.attachMailBtn:Enable()
         else
             mainFrame.attachMailBtn:Disable()
         end
-
-        if ns.isAtMailbox and hasSelection and hasRecipient and not mailingInProgress then
+        if ns.isAtMailbox and #selected > 0 and hasRecipient and not mailingInProgress then
             mainFrame.sendMailBtn:Enable()
         else
             mainFrame.sendMailBtn:Disable()
         end
-
-        mainFrame.sellAllBtn:Hide()
-        mainFrame.rescanBtn:ClearAllPoints()
-        mainFrame.rescanBtn:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 14)
+    elseif activeTab == "setEquipment" then
+        mainFrame.totalText:SetText(string.format("%d protected Equipment Manager item(s) in your bags", #list))
     else
         local tabCopper = 0
         if activeTab == "sellEquipment" then
@@ -1328,94 +1401,61 @@ function UI.Refresh()
             tabCopper = results.totalReagentsCopper
         end
 
+        local selected, selectedCopper = getSelectedForSaleEntries(activeTab, list)
         mainFrame.totalText:SetText(string.format(
-            "Tab Value: %s   |   All Suggested: %s",
+            "View Value: %s   |   Sell Gear + Unneeded: %s",
             Compat.FormatMoney(tabCopper),
             Compat.FormatMoney(results.grandTotalCopper)
         ))
 
-        mainFrame.sellAllBtn:Show()
-        mainFrame.rescanBtn:ClearAllPoints()
-        mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.sellAllBtn, "LEFT", -8, 0)
-
-        if activeTab == "setEquipment" then
-            mainFrame.sellAllBtn:SetText("Protected")
-            mainFrame.sellAllBtn:Disable()
-        else
-            local selected, selectedCopper = getSelectedForSaleEntries(activeTab, list)
-            if #selected > 0 then
-                mainFrame.sellSelText:SetText(string.format(
-                    "|cff00ccffSelected:|r %d item(s)  (%s)",
-                    #selected,
-                    Compat.FormatMoney(selectedCopper)
-                ))
-                mainFrame.sellAllBtn:SetText(string.format("Sell Selected (%d)", #selected))
-                if ns.isAtMerchant and not sellingInProgress then
-                    mainFrame.sellAllBtn:Enable()
-                else
-                    mainFrame.sellAllBtn:Disable()
-                end
+        if #selected > 0 then
+            mainFrame.sellSelText:SetText(string.format("|cff00ccffSelected:|r %d item(s)  (%s)", #selected, Compat.FormatMoney(selectedCopper)))
+            mainFrame.primaryBtn:SetText(string.format("Sell Selected (%d)", #selected))
+            if ns.isAtMerchant and not sellingInProgress then
+                mainFrame.primaryBtn:Enable()
             else
-                if activeTab == "craftingReagents" then
-                    mainFrame.sellSelText:SetText("|cff999999Check reagents to sell at vendor or mail below|r")
-                else
-                    mainFrame.sellSelText:SetText("|cff999999Check items to multi-sell, or click Sell All Tab|r")
-                end
-                mainFrame.sellAllBtn:SetText("Sell All Tab")
-                if ns.isAtMerchant and tabCopper > 0 and not sellingInProgress then
-                    mainFrame.sellAllBtn:Enable()
-                else
-                    mainFrame.sellAllBtn:Disable()
+                mainFrame.primaryBtn:Disable()
+            end
+        else
+            if activeTab == "craftingReagents" then
+                mainFrame.sellSelText:SetText("|cff8e98a8Check reagents to sell at vendor or mail below|r")
+            else
+                mainFrame.sellSelText:SetText("|cff8e98a8Check items to multi-sell, or click Sell All|r")
+            end
+            mainFrame.primaryBtn:SetText("Sell All")
+            if ns.isAtMerchant and tabCopper > 0 and not sellingInProgress then
+                mainFrame.primaryBtn:Enable()
+            else
+                mainFrame.primaryBtn:Disable()
+            end
+        end
+
+        mainFrame.primaryBtn:SetScript("OnClick", UI.SellActiveTab)
+        mainFrame.primaryBtn:Show()
+        mainFrame.rescanBtn:ClearAllPoints()
+        mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.primaryBtn, "LEFT", -8, 0)
+
+        if activeTab == "craftingReagents" then
+            local mailableCount = 0
+            for _, entry in ipairs(selected) do
+                if not entry.isBound then
+                    mailableCount = mailableCount + 1
                 end
             end
-
-            -- Sync Mail Bar buttons on Reagents tab
-            if activeTab == "craftingReagents" then
-                local mailableCount = 0
-                for _, entry in ipairs(selected) do
-                    if not entry.isBound then
-                        mailableCount = mailableCount + 1
-                    end
-                end
-                local hasRecipient = ((db.mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
-                if ns.isAtMailbox and mailableCount > 0 and not mailingInProgress then
-                    mainFrame.attachMailBtn:Enable()
-                else
-                    mainFrame.attachMailBtn:Disable()
-                end
-                if ns.isAtMailbox and mailableCount > 0 and hasRecipient and not mailingInProgress then
-                    mainFrame.sendMailBtn:Enable()
-                else
-                    mainFrame.sendMailBtn:Disable()
-                end
+            local hasRecipient = ((db.mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
+            if ns.isAtMailbox and mailableCount > 0 and not mailingInProgress then
+                mainFrame.attachMailBtn:Enable()
+            else
+                mainFrame.attachMailBtn:Disable()
+            end
+            if ns.isAtMailbox and mailableCount > 0 and hasRecipient and not mailingInProgress then
+                mainFrame.sendMailBtn:Enable()
+            else
+                mainFrame.sendMailBtn:Disable()
             end
         end
     end
 
-    -- Sync sort button labels
-    local mode = db.sortMode or "value"
-    local sortLabels = { value = "Value", name = "Name", type = "Type" }
-    local sortLabelText = "Sort: " .. (sortLabels[mode] or "Value") .. " v"
-    if mainFrame.sortBtn then
-        mainFrame.sortBtn:SetText(sortLabelText)
-    end
-    if mainFrame.bankSortBtn then
-        mainFrame.bankSortBtn:SetText(sortLabelText)
-    end
-
-    -- Sync option checkboxes
-    mainFrame.boeCheck:SetChecked(db.includeBoE)
-    mainFrame.consumablesCheck:SetChecked(db.includeOldConsumables)
-    mainFrame.autoOpenCheck:SetChecked(db.autoOpenAtVendor)
-    mainFrame.autoOpenMailCheck:SetChecked(db.autoOpenAtMailbox)
-    if mainFrame.minimapCheck then
-        mainFrame.minimapCheck:SetChecked(db.showMinimapButton)
-    end
-    if mainFrame.charSlotsCheck then
-        mainFrame.charSlotsCheck:SetChecked(db.showCharacterSlotOptions)
-    end
-
-    -- Retry once shortly if some items were not yet cached by the game client
     if ((results.uncachedCount or 0) + (bankUncached or 0)) > 0 and C_Timer and C_Timer.After then
         C_Timer.After(0.4, function()
             if mainFrame and mainFrame:IsShown() then
@@ -1425,27 +1465,28 @@ function UI.Refresh()
     end
 end
 
-local function createCheckbox(parent, label, tooltip, onClick)
+-- Build a clean settings row with title + full description
+local function createSettingRow(parent, yOffset, titleText, descText, onToggle)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-    cb:SetSize(22, 22)
-    cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    cb.text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-    cb.text:SetText(label)
+    cb:SetSize(24, 24)
+    cb:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, yOffset)
+
+    local title = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("LEFT", cb, "RIGHT", 6, 4)
+    title:SetText(titleText)
+
+    local desc = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
+    desc:SetPoint("RIGHT", parent, "RIGHT", -16, 0)
+    desc:SetJustifyH("LEFT")
+    desc:SetTextColor(0.66, 0.70, 0.78)
+    desc:SetText(descText)
+
     cb:SetScript("OnClick", function(self)
-        onClick(self:GetChecked() and true or false)
+        onToggle(self:GetChecked() and true or false)
         UI.Refresh()
     end)
-    if tooltip then
-        cb:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(label, 1, 1, 1)
-            GameTooltip:AddLine(tooltip, 0.8, 0.8, 0.8, true)
-            GameTooltip:Show()
-        end)
-        cb:SetScript("OnLeave", function()
-            GameTooltip:Hide()
-        end)
-    end
+
     return cb
 end
 
@@ -1463,72 +1504,209 @@ function UI.Init()
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    createBackdrop(f, 0.95)
+    createPanelBackdrop(f, 0.05, 0.06, 0.09, 0.96, 14)
     f:Hide()
 
     if UISpecialFrames then
         table.insert(UISpecialFrames, "ForeverBagSweepFrame")
     end
 
-    -- Title bar
-    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -12)
+    -- Top Header Bar
+    local header = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    header:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -10)
+    header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -10)
+    header:SetHeight(48)
+    createPanelBackdrop(header, 0.09, 0.11, 0.15, 0.96, 10)
+
+    local logo = header:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(28, 28)
+    logo:SetPoint("LEFT", header, "LEFT", 10, 0)
+    logo:SetTexture("Interface\\Icons\\INV_Misc_Bag_08")
+    logo:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", logo, "TOPRIGHT", 10, 2)
     title:SetText("ForeverBagSweep")
 
-    local statusText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    statusText:SetPoint("LEFT", title, "RIGHT", 12, 0)
+    local statusText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    statusText:SetPoint("BOTTOMLEFT", logo, "BOTTOMRIGHT", 10, -2)
     f.statusText = statusText
 
-    local specBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    specBtn:SetSize(165, 20)
-    specBtn:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
+    local closeBtn = CreateFrame("Button", nil, header, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", header, "TOPRIGHT", -2, -2)
+    closeBtn:SetScript("OnClick", function()
+        f:Hide()
+    end)
+
+    local specBtn = CreateFrame("Button", nil, header, "UIPanelButtonTemplate")
+    specBtn:SetSize(180, 20)
+    specBtn:SetPoint("TOPRIGHT", closeBtn, "TOPLEFT", -6, -2)
     specBtn:SetText("Spec: Auto v")
     specBtn:SetScript("OnClick", function(self)
         UI.ToggleSpecMenu(self)
     end)
     f.specBtn = specBtn
 
-    local specText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    specText:SetPoint("LEFT", specBtn, "RIGHT", 10, 0)
-    specText:SetPoint("RIGHT", f, "RIGHT", -32, 0)
-    specText:SetJustifyH("LEFT")
+    local specText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    specText:SetPoint("TOPRIGHT", specBtn, "BOTTOMRIGHT", 0, -3)
+    specText:SetWidth(330)
+    specText:SetJustifyH("RIGHT")
     specText:SetWordWrap(false)
     f.specText = specText
 
-    local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+    -- Left Navigation Sidebar
+    local sidebar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    sidebar:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -64)
+    sidebar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 10)
+    sidebar:SetWidth(SIDEBAR_WIDTH)
+    createPanelBackdrop(sidebar, 0.07, 0.08, 0.12, 0.95, 10)
 
-    -- Tab buttons
-    f.tabs = {}
-    local tabWidth = math.floor((FRAME_WIDTH - 28) / #TAB_DEFS)
-    for i, def in ipairs(TAB_DEFS) do
-        local btn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        btn:SetSize(tabWidth - 4, 26)
-        btn:SetPoint("TOPLEFT", f, "TOPLEFT", 14 + (i - 1) * tabWidth, -54)
-        btn:SetText(def.label)
+    f.navButtons = {}
+    local function createNavButton(parent, yPos, meta)
+        local btn = CreateFrame("Button", nil, parent)
+        btn:SetHeight(28)
+        btn:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, yPos)
+        btn:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -6, yPos)
 
-        local activeBar = btn:CreateTexture(nil, "OVERLAY")
-        activeBar:SetHeight(3)
-        activeBar:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 2, 1)
-        activeBar:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 1)
-        activeBar:SetColorTexture(def.color[1], def.color[2], def.color[3], 1)
-        activeBar:Hide()
-        btn.activeBar = activeBar
+        local activeBg = btn:CreateTexture(nil, "BACKGROUND")
+        activeBg:SetAllPoints(btn)
+        activeBg:SetColorTexture(0.16, 0.28, 0.42, 0.55)
+        activeBg:Hide()
+        btn.activeBg = activeBg
+
+        local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(btn)
+        hl:SetColorTexture(1, 1, 1, 0.08)
+
+        local accent = btn:CreateTexture(nil, "ARTWORK")
+        accent:SetWidth(3)
+        accent:SetPoint("TOPLEFT", btn, "TOPLEFT", 0, -2)
+        accent:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 2)
+        accent:SetColorTexture(meta.color[1], meta.color[2], meta.color[3], 1)
+        btn.accent = accent
+
+        local labelFS = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        labelFS:SetPoint("LEFT", btn, "LEFT", 10, 0)
+        labelFS:SetText(meta.label)
+        btn.labelFS = labelFS
+
+        local countFS = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        countFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+        btn.countFS = countFS
 
         btn:SetScript("OnClick", function()
-            activeTab = def.key
+            activeTab = meta.key
             UI.Refresh()
         end)
 
-        f.tabs[def.key] = btn
+        f.navButtons[meta.key] = btn
+        return btn
     end
 
-    -- Mail Controls Bar (visible only on Mail BoE tab)
-    local mailBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    mailBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
-    mailBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
+    local cursorY = -10
+    for _, group in ipairs(NAV_GROUPS) do
+        local grpLabel = sidebar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        grpLabel:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 12, cursorY)
+        grpLabel:SetText(group.header)
+        cursorY = cursorY - 16
+
+        for _, item in ipairs(group.items) do
+            createNavButton(sidebar, cursorY, item)
+            cursorY = cursorY - 30
+        end
+        cursorY = cursorY - 10
+    end
+
+    -- Settings button pinned to bottom of sidebar
+    local settingsBtn = createNavButton(sidebar, 0, NAV_META.settings)
+    settingsBtn:ClearAllPoints()
+    settingsBtn:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMLEFT", 6, 10)
+    settingsBtn:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -6, 10)
+
+    -- Right Content Panel
+    local contentPanel = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    contentPanel:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 8, 0)
+    contentPanel:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 10)
+    createPanelBackdrop(contentPanel, 0.07, 0.08, 0.11, 0.94, 10)
+    f.contentPanel = contentPanel
+
+    local viewTitle = contentPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    viewTitle:SetPoint("TOPLEFT", contentPanel, "TOPLEFT", 14, -10)
+    f.viewTitle = viewTitle
+
+    local viewSubtitle = contentPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    viewSubtitle:SetPoint("TOPLEFT", viewTitle, "BOTTOMLEFT", 0, -3)
+    viewSubtitle:SetPoint("RIGHT", contentPanel, "RIGHT", -14, 0)
+    viewSubtitle:SetJustifyH("LEFT")
+    viewSubtitle:SetWordWrap(false)
+    viewSubtitle:SetTextColor(0.66, 0.72, 0.80)
+    f.viewSubtitle = viewSubtitle
+
+    -- Context Bar 1: Sell / Reagents Selection & Sort Bar
+    local sellBar = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    sellBar:SetPoint("TOPLEFT", contentPanel, "TOPLEFT", 12, -52)
+    sellBar:SetPoint("TOPRIGHT", contentPanel, "TOPRIGHT", -12, -52)
+    sellBar:SetHeight(34)
+    createPanelBackdrop(sellBar, 0.10, 0.12, 0.16, 0.9, 8)
+    sellBar:Hide()
+    f.sellBar = sellBar
+
+    local sellSelectAllBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
+    sellSelectAllBtn:SetSize(74, 22)
+    sellSelectAllBtn:SetPoint("LEFT", sellBar, "LEFT", 8, 0)
+    sellSelectAllBtn:SetText("Select All")
+    sellSelectAllBtn:SetScript("OnClick", function()
+        if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
+            return
+        end
+        local results = Scanner.ScanBags()
+        local list = results[activeTab] or {}
+        for _, entry in ipairs(list) do
+            if isSelectableForTab(activeTab, entry) and not (entry.eval and entry.eval.status == "upgrade") then
+                selectedForSale[activeTab][entry.slotKey] = entry.itemID
+            end
+        end
+        UI.Refresh()
+    end)
+
+    local sellClearBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
+    sellClearBtn:SetSize(54, 22)
+    sellClearBtn:SetPoint("LEFT", sellSelectAllBtn, "RIGHT", 6, 0)
+    sellClearBtn:SetText("Clear")
+    sellClearBtn:SetScript("OnClick", function()
+        if selectedForSale[activeTab] then
+            selectedForSale[activeTab] = {}
+        end
+        UI.Refresh()
+    end)
+
+    local sortBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
+    sortBtn:SetSize(114, 22)
+    sortBtn:SetPoint("RIGHT", sellBar, "RIGHT", -8, 0)
+    sortBtn:SetText("Sort: Value v")
+    sortBtn:SetScript("OnClick", function(self)
+        UI.ToggleSortMenu(self)
+    end)
+    sellBar:HookScript("OnHide", function()
+        if UI.HideSortMenu then
+            UI.HideSortMenu()
+        end
+    end)
+    f.sortBtn = sortBtn
+
+    local sellSelText = sellBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sellSelText:SetPoint("LEFT", sellClearBtn, "RIGHT", 12, 0)
+    sellSelText:SetPoint("RIGHT", sortBtn, "LEFT", -8, 0)
+    sellSelText:SetJustifyH("LEFT")
+    sellSelText:SetWordWrap(false)
+    f.sellSelText = sellSelText
+
+    -- Context Bar 2: Mail Bar (BoE & Reagents)
+    local mailBar = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    mailBar:SetPoint("TOPLEFT", contentPanel, "TOPLEFT", 12, -52)
+    mailBar:SetPoint("TOPRIGHT", contentPanel, "TOPRIGHT", -12, -52)
     mailBar:SetHeight(36)
-    createBackdrop(mailBar, 0.75)
+    createPanelBackdrop(mailBar, 0.11, 0.10, 0.18, 0.9, 8)
     mailBar:Hide()
     f.mailBar = mailBar
 
@@ -1537,7 +1715,7 @@ function UI.Init()
     toLabel:SetText("To:")
 
     local recipientBox = CreateFrame("EditBox", "ForeverBagSweepRecipientBox", mailBar, "InputBoxTemplate")
-    recipientBox:SetSize(135, 22)
+    recipientBox:SetSize(145, 22)
     recipientBox:SetPoint("LEFT", toLabel, "RIGHT", 8, 0)
     recipientBox:SetAutoFocus(false)
     recipientBox:SetMaxLetters(64)
@@ -1560,13 +1738,13 @@ function UI.Init()
         end
     end
 
-    -- Custom high-strata autocomplete dropdown (works reliably in WoW Forever 1.60.1)
+    -- High-strata Recipient Autocomplete Dropdown
     local MAX_SUGGESTIONS = 8
     local acDropdown = CreateFrame("Frame", "ForeverBagSweepAutoComplete", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     acDropdown:SetFrameStrata("TOOLTIP")
-    acDropdown:SetWidth(195)
+    acDropdown:SetWidth(205)
     acDropdown:SetPoint("TOPLEFT", recipientBox, "BOTTOMLEFT", -6, -2)
-    createBackdrop(acDropdown, 0.96)
+    createPanelBackdrop(acDropdown, 0.06, 0.07, 0.10, 0.98, 10)
     acDropdown:Hide()
 
     local acButtons = {}
@@ -1622,9 +1800,7 @@ function UI.Init()
     end
 
     local function stripSameRealm(fullName, currentRealmNoSpace)
-        if not fullName then
-            return nil
-        end
+        if not fullName then return nil end
         local name, realm = fullName:match("^([^%-]+)%-(.+)$")
         if name and realm and currentRealmNoSpace then
             if string.lower(realm:gsub("%s+", "")) == string.lower(currentRealmNoSpace) then
@@ -1659,13 +1835,10 @@ function UI.Init()
         end
 
         local db = ns.GetDB()
-
-        -- 1. Recent mail recipients
         for _, recent in ipairs(db.recentRecipients or {}) do
             tryAdd(recent, "Recent")
         end
 
-        -- 2. Known alts on this realm
         if currentRealm ~= "" and db.knownCharacters and db.knownCharacters[currentRealm] then
             local alts = {}
             for altName in pairs(db.knownCharacters[currentRealm]) do
@@ -1677,9 +1850,6 @@ function UI.Init()
             end
         end
 
-        -- 3. Blizzard native GetAutoCompleteResults
-        -- Modern WoW (10.x / 1.60.1): GetAutoCompleteResults(text, numResults, cursorPosition, allowFullMatch, includeBitfield, excludeBitfield) -> table
-        -- Legacy WoW:                 GetAutoCompleteResults(text, includeBitfield, excludeBitfield, maxResults, cursorPosition) -> varargs or table
         local acFunc = (C_AutoComplete and C_AutoComplete.GetAutoCompleteResults) or GetAutoCompleteResults
         if lowerPrefix ~= "" and acFunc then
             local mailParams = (AUTOCOMPLETE_LIST and AUTOCOMPLETE_LIST.MAIL)
@@ -1688,9 +1858,7 @@ function UI.Init()
             local excludeMask = (mailParams and mailParams.exclude) or AUTOCOMPLETE_FLAG_NONE or 0
 
             local function parseACResults(ok, r1, r2, r3, r4, r5, r6, r7, r8)
-                if not ok or r1 == nil then
-                    return 0
-                end
+                if not ok or r1 == nil then return 0 end
                 local added = 0
                 if type(r1) == "table" then
                     for _, entry in ipairs(r1) do
@@ -1713,15 +1881,12 @@ function UI.Init()
                 return added
             end
 
-            -- Try modern 6-arg signature first
             local added = parseACResults(pcall(acFunc, prefix, MAX_SUGGESTIONS, #prefix, true, includeMask, excludeMask))
-            -- Fallback to legacy 5-arg signature if modern returned nothing
             if added == 0 then
                 parseACResults(pcall(acFunc, prefix, includeMask, excludeMask, MAX_SUGGESTIONS, #prefix))
             end
         end
 
-        -- 4. Friends list
         if #results < MAX_SUGGESTIONS and C_FriendList and C_FriendList.GetNumFriends then
             local ok, numFriends = pcall(C_FriendList.GetNumFriends)
             if ok and numFriends then
@@ -1734,7 +1899,6 @@ function UI.Init()
             end
         end
 
-        -- 5. Guild roster
         if #results < MAX_SUGGESTIONS and GetNumGuildMembers and GetGuildRosterInfo then
             local ok, totalGuild = pcall(GetNumGuildMembers)
             if ok and totalGuild and totalGuild > 0 then
@@ -1743,9 +1907,7 @@ function UI.Init()
                     if okInfo and memberName then
                         tryAdd(memberName, "Guild")
                     end
-                    if #results >= MAX_SUGGESTIONS then
-                        break
-                    end
+                    if #results >= MAX_SUGGESTIONS then break end
                 end
             end
         end
@@ -1771,11 +1933,7 @@ function UI.Init()
                 btn.suggestionName = item.name
                 btn.nameFS:SetText(item.name)
                 btn.tagFS:SetText(item.tag or "")
-                if i == acSelectedIndex then
-                    btn.selTex:Show()
-                else
-                    btn.selTex:Hide()
-                end
+                if i == acSelectedIndex then btn.selTex:Show() else btn.selTex:Hide() end
                 btn:Show()
             else
                 btn.suggestionName = nil
@@ -1791,12 +1949,10 @@ function UI.Init()
         acSuggestions = collectMailSuggestions(prefix)
         acSelectedIndex = 1
         local trimmed = (prefix or ""):match("^%s*(.-)%s*$")
-        -- Hide dropdown if the only match is already typed verbatim
         if #acSuggestions == 1 and string.lower(acSuggestions[1].name) == string.lower(trimmed) then
             acDropdown:Hide()
             return
         end
-        -- Inline highlighted completion when typing forward (like Blizzard's SendMailNameEditBox)
         if allowInline and #trimmed > 0 and acSuggestions[1] then
             local match = acSuggestions[1].name
             if #match > #trimmed and string.lower(match:sub(1, #trimmed)) == string.lower(trimmed) then
@@ -1813,9 +1969,7 @@ function UI.Init()
     end
 
     recipientBox:SetScript("OnTextChanged", function(self, userInput)
-        if syncingRecipientText then
-            return
-        end
+        if syncingRecipientText then return end
         local text = self:GetText() or ""
         local typingForward = userInput and (#text > lastTypedLength)
         lastTypedLength = #text
@@ -1839,7 +1993,7 @@ function UI.Init()
     recipientBox:SetScript("OnKeyDown", function(self, key)
         if not acDropdown:IsShown() or #acSuggestions == 0 then
             if key == "DOWN" then
-                refreshAutoComplete(self:GetText() or "")
+                refreshAutoComplete(self:GetText() or "", false)
             end
             return
         end
@@ -1848,9 +2002,7 @@ function UI.Init()
             renderAutoComplete()
         elseif key == "UP" then
             acSelectedIndex = acSelectedIndex - 1
-            if acSelectedIndex < 1 then
-                acSelectedIndex = #acSuggestions
-            end
+            if acSelectedIndex < 1 then acSelectedIndex = #acSuggestions end
             renderAutoComplete()
         end
     end)
@@ -1884,42 +2036,33 @@ function UI.Init()
             acDropdown:Hide()
         end
     end)
-    f:HookScript("OnHide", function()
-        acDropdown:Hide()
-        if UI.HideSpecMenu then
-            UI.HideSpecMenu()
-        end
-        if UI.HideSortMenu then
-            UI.HideSortMenu()
-        end
-    end)
     mailBar:HookScript("OnHide", function()
         acDropdown:Hide()
     end)
     f.recipientBox = recipientBox
 
-    local selectAllBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
-    selectAllBtn:SetSize(70, 22)
-    selectAllBtn:SetPoint("LEFT", recipientBox, "RIGHT", 8, 0)
-    selectAllBtn:SetText("Select All")
-    selectAllBtn:SetScript("OnClick", function()
+    local mailSelectAllBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
+    mailSelectAllBtn:SetSize(70, 22)
+    mailSelectAllBtn:SetPoint("LEFT", recipientBox, "RIGHT", 8, 0)
+    mailSelectAllBtn:SetText("Select All")
+    mailSelectAllBtn:SetScript("OnClick", function()
         local results = Scanner.ScanBags()
         for _, entry in ipairs(results.boeItems or {}) do
             selectedBoE[entry.slotKey] = entry.itemID
         end
         UI.Refresh()
     end)
-    f.mailSelectAllBtn = selectAllBtn
+    f.mailSelectAllBtn = mailSelectAllBtn
 
-    local clearSelBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
-    clearSelBtn:SetSize(54, 22)
-    clearSelBtn:SetPoint("LEFT", selectAllBtn, "RIGHT", 4, 0)
-    clearSelBtn:SetText("Clear")
-    clearSelBtn:SetScript("OnClick", function()
+    local mailClearBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
+    mailClearBtn:SetSize(54, 22)
+    mailClearBtn:SetPoint("LEFT", mailSelectAllBtn, "RIGHT", 4, 0)
+    mailClearBtn:SetText("Clear")
+    mailClearBtn:SetScript("OnClick", function()
         selectedBoE = {}
         UI.Refresh()
     end)
-    f.mailClearBtn = clearSelBtn
+    f.mailClearBtn = mailClearBtn
 
     local sendMailBtn = CreateFrame("Button", nil, mailBar, "UIPanelButtonTemplate")
     sendMailBtn:SetSize(96, 22)
@@ -1935,71 +2078,12 @@ function UI.Init()
     attachMailBtn:SetScript("OnClick", UI.AttachSelectedBoE)
     f.attachMailBtn = attachMailBtn
 
-    -- Sell Selection Bar (visible on Sell Gear and Unneeded tabs)
-    local sellBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    sellBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
-    sellBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
-    sellBar:SetHeight(32)
-    createBackdrop(sellBar, 0.75)
-    sellBar:Hide()
-    f.sellBar = sellBar
-
-    local sellSelectAllBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
-    sellSelectAllBtn:SetSize(74, 22)
-    sellSelectAllBtn:SetPoint("LEFT", sellBar, "LEFT", 8, 0)
-    sellSelectAllBtn:SetText("Select All")
-    sellSelectAllBtn:SetScript("OnClick", function()
-        if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
-            return
-        end
-        local results = Scanner.ScanBags()
-        local list = results[activeTab] or {}
-        for _, entry in ipairs(list) do
-            if isSelectableForTab(activeTab, entry) and not (entry.eval and entry.eval.status == "upgrade") then
-                selectedForSale[activeTab][entry.slotKey] = entry.itemID
-            end
-        end
-        UI.Refresh()
-    end)
-
-    local sellClearBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
-    sellClearBtn:SetSize(54, 22)
-    sellClearBtn:SetPoint("LEFT", sellSelectAllBtn, "RIGHT", 6, 0)
-    sellClearBtn:SetText("Clear")
-    sellClearBtn:SetScript("OnClick", function()
-        if selectedForSale[activeTab] then
-            selectedForSale[activeTab] = {}
-        end
-        UI.Refresh()
-    end)
-
-    local sortBtn = CreateFrame("Button", nil, sellBar, "UIPanelButtonTemplate")
-    sortBtn:SetSize(114, 22)
-    sortBtn:SetPoint("RIGHT", sellBar, "RIGHT", -8, 0)
-    sortBtn:SetText("Sort: Value v")
-    sortBtn:SetScript("OnClick", function(self)
-        UI.ToggleSortMenu(self)
-    end)
-    sellBar:HookScript("OnHide", function()
-        if UI.HideSortMenu then
-            UI.HideSortMenu()
-        end
-    end)
-    f.sortBtn = sortBtn
-
-    local sellSelText = sellBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sellSelText:SetPoint("LEFT", sellClearBtn, "RIGHT", 12, 0)
-    sellSelText:SetPoint("RIGHT", sortBtn, "LEFT", -8, 0)
-    sellSelText:SetJustifyH("LEFT")
-    sellSelText:SetWordWrap(false)
-    f.sellSelText = sellSelText
-
-    -- Suggest Set Bar (visible only on Suggest Set tab)
-    local suggestBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    suggestBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
-    suggestBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
-    suggestBar:SetHeight(32)
-    createBackdrop(suggestBar, 0.75)
+    -- Context Bar 3: Suggest Set Bar
+    local suggestBar = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    suggestBar:SetPoint("TOPLEFT", contentPanel, "TOPLEFT", 12, -52)
+    suggestBar:SetPoint("TOPRIGHT", contentPanel, "TOPRIGHT", -12, -52)
+    suggestBar:SetHeight(34)
+    createPanelBackdrop(suggestBar, 0.08, 0.14, 0.16, 0.9, 8)
     suggestBar:Hide()
     f.suggestBar = suggestBar
 
@@ -2013,7 +2097,7 @@ function UI.Init()
     f.saveSetBtn = saveSetBtn
 
     local equipSetBtn = CreateFrame("Button", nil, suggestBar, "UIPanelButtonTemplate")
-    equipSetBtn:SetSize(92, 22)
+    equipSetBtn:SetSize(96, 22)
     equipSetBtn:SetPoint("RIGHT", saveSetBtn, "LEFT", -6, 0)
     equipSetBtn:SetText("Equip Swaps")
     equipSetBtn:SetScript("OnClick", function()
@@ -2028,17 +2112,17 @@ function UI.Init()
     suggestSummary:SetWordWrap(false)
     f.suggestSummary = suggestSummary
 
-    -- Bank Transfer Bar (visible only on Bank tab)
-    local bankBar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    bankBar:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -84)
-    bankBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -84)
-    bankBar:SetHeight(32)
-    createBackdrop(bankBar, 0.75)
+    -- Context Bar 4: Bank Transfer Bar
+    local bankBar = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    bankBar:SetPoint("TOPLEFT", contentPanel, "TOPLEFT", 12, -52)
+    bankBar:SetPoint("TOPRIGHT", contentPanel, "TOPRIGHT", -12, -52)
+    bankBar:SetHeight(34)
+    createPanelBackdrop(bankBar, 0.09, 0.13, 0.18, 0.9, 8)
     bankBar:Hide()
     f.bankBar = bankBar
 
     local bankToBankBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
-    bankToBankBtn:SetSize(102, 22)
+    bankToBankBtn:SetSize(104, 22)
     bankToBankBtn:SetPoint("LEFT", bankBar, "LEFT", 8, 0)
     bankToBankBtn:SetText("Bags -> Bank")
     bankToBankBtn:SetScript("OnClick", function()
@@ -2048,7 +2132,7 @@ function UI.Init()
     f.bankToBankBtn = bankToBankBtn
 
     local bankToBagsBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
-    bankToBagsBtn:SetSize(102, 22)
+    bankToBagsBtn:SetSize(104, 22)
     bankToBagsBtn:SetPoint("LEFT", bankToBankBtn, "RIGHT", 6, 0)
     bankToBagsBtn:SetText("Bank -> Bags")
     bankToBagsBtn:SetScript("OnClick", function()
@@ -2094,20 +2178,36 @@ function UI.Init()
     end)
     f.bankSortBtn = bankSortBtn
 
-    -- Scroll container box
-    local listContainer = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    listContainer:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -70)
-    listContainer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 78)
-    createBackdrop(listContainer, 0.75)
+    -- Column Header Strip
+    local colHeader = CreateFrame("Frame", nil, contentPanel)
+    colHeader:SetHeight(18)
+    local colItem = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colItem:SetPoint("LEFT", colHeader, "LEFT", 12, 0)
+    colItem:SetText("ITEM & DETAILS")
+
+    local colVal = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colVal:SetPoint("RIGHT", colHeader, "RIGHT", -156, 0)
+    colVal:SetText("VALUE")
+
+    local colAct = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colAct:SetPoint("RIGHT", colHeader, "RIGHT", -40, 0)
+    colAct:SetText("ACTION")
+    f.colHeader = colHeader
+
+    -- Scrollable Item List Container
+    local listContainer = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    listContainer:SetPoint("TOPLEFT", contentPanel, "TOPLEFT", 12, -112)
+    listContainer:SetPoint("BOTTOMRIGHT", contentPanel, "BOTTOMRIGHT", -12, 46)
+    createPanelBackdrop(listContainer, 0.04, 0.05, 0.07, 0.92, 8)
     f.listContainer = listContainer
 
     local scrollFrame = CreateFrame("ScrollFrame", "ForeverBagSweepScrollFrame", listContainer, "UIPanelScrollFrameTemplate")
-    scrollFrame:SetPoint("TOPLEFT", listContainer, "TOPLEFT", 6, -6)
-    scrollFrame:SetPoint("BOTTOMRIGHT", listContainer, "BOTTOMRIGHT", -26, 6)
+    scrollFrame:SetPoint("TOPLEFT", listContainer, "TOPLEFT", 5, -5)
+    scrollFrame:SetPoint("BOTTOMRIGHT", listContainer, "BOTTOMRIGHT", -25, 5)
     f.scrollFrame = scrollFrame
 
     local scrollChild = CreateFrame("Frame", nil, scrollFrame)
-    scrollChild:SetSize(FRAME_WIDTH - 64, 1)
+    scrollChild:SetSize(FRAME_WIDTH - SIDEBAR_WIDTH - 92, 1)
     scrollFrame:SetScrollChild(scrollChild)
     f.scrollChild = scrollChild
 
@@ -2116,67 +2216,76 @@ function UI.Init()
     emptyText:Hide()
     f.emptyText = emptyText
 
-    -- Options row
-    local boeCheck = createCheckbox(
-        f,
-        "Sell BoE",
-        "When checked, unbound Bind-on-Equip gear (not in any set) is also listed in the Sell Gear tab.",
-        function(val)
-            ns.GetDB().includeBoE = val
-        end
-    )
-    boeCheck:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 48)
-    f.boeCheck = boeCheck
+    -- Footer Action Bar
+    local footerBar = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    footerBar:SetPoint("BOTTOMLEFT", contentPanel, "BOTTOMLEFT", 12, 8)
+    footerBar:SetPoint("BOTTOMRIGHT", contentPanel, "BOTTOMRIGHT", -12, 8)
+    footerBar:SetHeight(34)
+    createPanelBackdrop(footerBar, 0.09, 0.11, 0.15, 0.95, 8)
+    f.footerBar = footerBar
 
-    local consumablesCheck = createCheckbox(
-        f,
-        "Old Food/Pots",
-        "Flag low-level food, drink, and potions (15+ levels below your level) as unneeded.",
-        function(val)
-            ns.GetDB().includeOldConsumables = val
-        end
-    )
-    consumablesCheck:SetPoint("LEFT", boeCheck, "RIGHT", 70, 0)
-    f.consumablesCheck = consumablesCheck
+    local totalText = footerBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    totalText:SetPoint("LEFT", footerBar, "LEFT", 12, 0)
+    f.totalText = totalText
 
-    local autoOpenCheck = createCheckbox(
-        f,
-        "Auto Vendor",
-        "Automatically open ForeverBagSweep when you talk to a merchant.",
-        function(val)
-            ns.GetDB().autoOpenAtVendor = val
-        end
-    )
-    autoOpenCheck:SetPoint("LEFT", consumablesCheck, "RIGHT", 104, 0)
-    f.autoOpenCheck = autoOpenCheck
+    local primaryBtn = CreateFrame("Button", nil, footerBar, "UIPanelButtonTemplate")
+    primaryBtn:SetSize(138, 22)
+    primaryBtn:SetPoint("RIGHT", footerBar, "RIGHT", -10, 0)
+    primaryBtn:SetText("Sell All")
+    primaryBtn:Hide()
+    f.primaryBtn = primaryBtn
 
-    local autoOpenMailCheck = createCheckbox(
-        f,
-        "Auto Mail",
-        "Automatically open the Mail BoE tab when you open a mailbox and have unbound BoE items.",
-        function(val)
-            ns.GetDB().autoOpenAtMailbox = val
-        end
-    )
-    autoOpenMailCheck:SetPoint("LEFT", autoOpenCheck, "RIGHT", 94, 0)
-    f.autoOpenMailCheck = autoOpenMailCheck
+    local rescanBtn = CreateFrame("Button", nil, footerBar, "UIPanelButtonTemplate")
+    rescanBtn:SetSize(78, 22)
+    rescanBtn:SetPoint("RIGHT", footerBar, "RIGHT", -10, 0)
+    rescanBtn:SetText("Rescan")
+    rescanBtn:SetScript("OnClick", UI.Refresh)
+    f.rescanBtn = rescanBtn
 
-    local minimapCheck = createCheckbox(
-        f,
-        "Minimap",
-        "Show a clickable button on the minimap so you can open ForeverBagSweep anytime.",
+    -- Dedicated Settings Panel (replaces cramped bottom checkboxes)
+    local settingsPanel = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    settingsPanel:SetPoint("TOPLEFT", contentPanel, "TOPLEFT", 12, -52)
+    settingsPanel:SetPoint("BOTTOMRIGHT", contentPanel, "BOTTOMRIGHT", -12, 12)
+    createPanelBackdrop(settingsPanel, 0.05, 0.06, 0.09, 0.92, 8)
+    settingsPanel:Hide()
+
+    settingsPanel.boeCheck = createSettingRow(
+        settingsPanel, -14,
+        "Include BoE Gear in Sell Gear",
+        "When enabled, unbound Bind-on-Equip gear (not in any set) also appears in Sell Gear.",
+        function(val) ns.GetDB().includeBoE = val end
+    )
+    settingsPanel.consumablesCheck = createSettingRow(
+        settingsPanel, -62,
+        "Flag Outdated Consumables",
+        "List low-level food, drink, and potions (15+ levels below your level) in Unneeded.",
+        function(val) ns.GetDB().includeOldConsumables = val end
+    )
+    settingsPanel.autoVendorCheck = createSettingRow(
+        settingsPanel, -110,
+        "Auto-Open at Vendor",
+        "Automatically open ForeverBagSweep when talking to a merchant if sellable items exist.",
+        function(val) ns.GetDB().autoOpenAtVendor = val end
+    )
+    settingsPanel.autoMailCheck = createSettingRow(
+        settingsPanel, -158,
+        "Auto-Open at Mailbox",
+        "Automatically open to Mail BoE (or Reagents) when visiting a mailbox.",
+        function(val) ns.GetDB().autoOpenAtMailbox = val end
+    )
+    settingsPanel.minimapCheck = createSettingRow(
+        settingsPanel, -206,
+        "Show Minimap Icon",
+        "Display a draggable bag icon on the minimap to open ForeverBagSweep anytime.",
         function(val)
             ns.GetDB().showMinimapButton = val
             UI.UpdateMinimapButton()
         end
     )
-    minimapCheck:SetPoint("LEFT", autoOpenMailCheck, "RIGHT", 82, 0)
-    f.minimapCheck = minimapCheck
-
-    local charSlotsCheck = createCheckbox(
-        f,
-        "Char Slots",
-        "When viewing your Character sheet, show badges and a hover flyout of all equippable bag options for each slot.",
+    settingsPanel.charSlotsCheck = createSettingRow(
+        settingsPanel, -254,
+        "Character View Slot Equip Options",
+        "Show equippable bag count badges, hover flyouts, and the Spec & Stat Priority bar on your Character sheet.",
         function(val)
             ns.GetDB().showCharacterSlotOptions = val
             if ns.CharacterSlots then
@@ -2184,35 +2293,54 @@ function UI.Init()
             end
         end
     )
-    charSlotsCheck:SetPoint("LEFT", minimapCheck, "RIGHT", 74, 0)
-    f.charSlotsCheck = charSlotsCheck
 
-    -- Footer bar
-    local totalText = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    totalText:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 18)
-    f.totalText = totalText
+    -- Max Sellable Gear Quality selector inside Settings
+    local qualLabel = settingsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    qualLabel:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 16, -310)
+    qualLabel:SetText("Maximum Gear Quality Suggested for Sale:")
 
-    local sellAllBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    sellAllBtn:SetSize(128, 24)
-    sellAllBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 14)
-    sellAllBtn:SetText("Sell All Tab")
-    sellAllBtn:SetScript("OnClick", UI.SellActiveTab)
-    f.sellAllBtn = sellAllBtn
+    settingsPanel.qualityButtons = {}
+    local qualDefs = {
+        { q = 0, label = "|cff9d9d9dPoor|r" },
+        { q = 1, label = "|cffffffffCommon|r" },
+        { q = 2, label = "|cff1eff00Uncommon|r" },
+        { q = 3, label = "|cff0070ddRare|r" },
+        { q = 4, label = "|cffa335eeEpic|r" },
+    }
+    for i, qd in ipairs(qualDefs) do
+        local qb = CreateFrame("Button", nil, settingsPanel, "UIPanelButtonTemplate")
+        qb:SetSize(88, 22)
+        qb:SetPoint("TOPLEFT", settingsPanel, "TOPLEFT", 16 + (i - 1) * 94, -332)
+        qb:SetText(qd.label)
+        qb:SetScript("OnClick", function()
+            ns.GetDB().maxSellQuality = qd.q
+            UI.Refresh()
+        end)
+        settingsPanel.qualityButtons[qd.q] = qb
+    end
 
-    local bankMoveBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    bankMoveBtn:SetSize(138, 24)
-    bankMoveBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 14)
-    bankMoveBtn:SetText("Move to Bank (0)")
-    bankMoveBtn:SetScript("OnClick", UI.MoveSelectedBank)
-    bankMoveBtn:Hide()
-    f.bankMoveBtn = bankMoveBtn
+    local resetBtn = CreateFrame("Button", nil, settingsPanel, "UIPanelButtonTemplate")
+    resetBtn:SetSize(185, 24)
+    resetBtn:SetPoint("BOTTOMLEFT", settingsPanel, "BOTTOMLEFT", 16, 14)
+    resetBtn:SetText("Reset Settings & Lists")
+    resetBtn:SetScript("OnClick", function()
+        ForeverBagSweepDB = nil
+        ns.GetDB()
+        UI.UpdateMinimapButton()
+        if ns.CharacterSlots then
+            ns.CharacterSlots.Refresh()
+        end
+        ns.Print("Settings and custom lists reset to defaults.")
+        UI.Refresh()
+    end)
 
-    local rescanBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    rescanBtn:SetSize(76, 24)
-    rescanBtn:SetPoint("RIGHT", sellAllBtn, "LEFT", -8, 0)
-    rescanBtn:SetText("Rescan")
-    rescanBtn:SetScript("OnClick", UI.Refresh)
-    f.rescanBtn = rescanBtn
+    f.settingsPanel = settingsPanel
+
+    f:HookScript("OnHide", function()
+        acDropdown:Hide()
+        if UI.HideSpecMenu then UI.HideSpecMenu() end
+        if UI.HideSortMenu then UI.HideSortMenu() end
+    end)
 
     mainFrame = f
     return f
@@ -2241,7 +2369,7 @@ function UI.IsShown()
     return mainFrame and mainFrame:IsShown() or false
 end
 
--- Reusable Spec Selector dropdown (used in both ForeverBagSweep main window and Character View)
+-- Reusable Spec Selector dropdown (used in main header and Character View)
 local specMenuFrame = nil
 local specMenuButtons = {}
 local specMenuAnchor = nil
@@ -2255,121 +2383,21 @@ end
 
 UI.HideSpecMenu = hideSpecMenu
 
--- Sort Mode dropdown menu (Value / Name / Type)
-local sortMenuFrame = nil
-local sortMenuButtons = {}
-
-local SORT_OPTIONS = {
-    { key = "value", label = "Value", desc = "Highest vendor gold first" },
-    { key = "name",  label = "Name",  desc = "Alphabetical (A to Z)" },
-    { key = "type",  label = "Type",  desc = "Grouped by category (Herb, Metal & Stone, Cloth, etc.)" },
-}
-
-local function hideSortMenu()
-    if sortMenuFrame then
-        sortMenuFrame:Hide()
-    end
-end
-
-UI.HideSortMenu = hideSortMenu
-
-function UI.ToggleSortMenu(anchorFrame)
-    if sortMenuFrame and sortMenuFrame:IsShown() then
-        hideSortMenu()
-        return
-    end
-
-    if not sortMenuFrame then
-        local m = CreateFrame("Frame", "ForeverBagSweepSortMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-        m:SetFrameStrata("TOOLTIP")
-        m:SetWidth(250)
-        m:SetClampedToScreen(true)
-        m:EnableMouse(true)
-        createBackdrop(m, 0.97)
-        m:Hide()
-        sortMenuFrame = m
-    end
-
-    local currentMode = (ns.GetDB().sortMode or "value")
-    local rowH = 30
-
-    for i, opt in ipairs(SORT_OPTIONS) do
-        local btn = sortMenuButtons[i]
-        if not btn then
-            btn = CreateFrame("Button", nil, sortMenuFrame)
-            btn:SetHeight(rowH)
-
-            local sel = btn:CreateTexture(nil, "BACKGROUND")
-            sel:SetAllPoints(btn)
-            sel:SetColorTexture(0.15, 0.45, 0.65, 0.45)
-            sel:Hide()
-            btn.sel = sel
-
-            local hl = btn:CreateTexture(nil, "HIGHLIGHT")
-            hl:SetAllPoints(btn)
-            hl:SetColorTexture(1, 1, 1, 0.12)
-
-            local titleFS = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-            titleFS:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -3)
-            titleFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
-            titleFS:SetJustifyH("LEFT")
-            btn.titleFS = titleFS
-
-            local subFS = btn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-            subFS:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 8, 3)
-            subFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
-            subFS:SetJustifyH("LEFT")
-            subFS:SetWordWrap(false)
-            btn.subFS = subFS
-
-            sortMenuButtons[i] = btn
-        end
-
-        btn:ClearAllPoints()
-        btn:SetPoint("TOPLEFT", sortMenuFrame, "TOPLEFT", 6, -6 - (i - 1) * rowH)
-        btn:SetPoint("TOPRIGHT", sortMenuFrame, "TOPRIGHT", -6, -6 - (i - 1) * rowH)
-
-        local isSelected = (currentMode == opt.key)
-        btn.titleFS:SetText((isSelected and "|cff33ff66* " or "") .. opt.label .. (isSelected and "|r" or ""))
-        btn.subFS:SetText(opt.desc)
-        if isSelected then
-            btn.sel:Show()
-        else
-            btn.sel:Hide()
-        end
-
-        btn:SetScript("OnClick", function()
-            ns.GetDB().sortMode = opt.key
-            hideSortMenu()
-            UI.Refresh()
-        end)
-
-        btn:Show()
-    end
-
-    sortMenuFrame:SetHeight(12 + #SORT_OPTIONS * rowH)
-    sortMenuFrame:ClearAllPoints()
-    sortMenuFrame:SetPoint("TOPRIGHT", anchorFrame, "BOTTOMRIGHT", 0, -2)
-    sortMenuFrame:Show()
-end
-
 function UI.ToggleSpecMenu(anchorFrame)
     if not ns.Evaluator then
         return
     end
-
     if specMenuFrame and specMenuFrame:IsShown() and specMenuAnchor == anchorFrame then
         hideSpecMenu()
         return
     end
-
     if not specMenuFrame then
         local m = CreateFrame("Frame", "ForeverBagSweepSpecMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
         m:SetFrameStrata("TOOLTIP")
-        m:SetWidth(275)
+        m:SetWidth(280)
         m:SetClampedToScreen(true)
         m:EnableMouse(true)
-        createBackdrop(m, 0.97)
+        createPanelBackdrop(m, 0.06, 0.07, 0.10, 0.98, 10)
         m:Hide()
         specMenuFrame = m
     end
@@ -2380,11 +2408,7 @@ function UI.ToggleSpecMenu(anchorFrame)
         { name = nil, label = "Auto-Detect (from Talents)", priority = "Uses your active talent tree" },
     }
     for _, c in ipairs(choices) do
-        table.insert(items, {
-            name = c.name,
-            label = c.name,
-            priority = c.priority,
-        })
+        table.insert(items, { name = c.name, label = c.name, priority = c.priority })
     end
 
     for i = 1, #specMenuButtons do
@@ -2433,11 +2457,7 @@ function UI.ToggleSpecMenu(anchorFrame)
 
         btn.titleFS:SetText((isSelected and "|cff33ff66* " or "") .. item.label .. (isSelected and "|r" or ""))
         btn.subFS:SetText(item.priority or "")
-        if isSelected then
-            btn.sel:Show()
-        else
-            btn.sel:Hide()
-        end
+        if isSelected then btn.sel:Show() else btn.sel:Hide() end
 
         btn:SetScript("OnClick", function()
             ns.Evaluator.SetManualSpecOverride(item.name)
@@ -2455,12 +2475,105 @@ function UI.ToggleSpecMenu(anchorFrame)
 
     specMenuFrame:SetHeight(12 + #items * rowH)
     specMenuFrame:ClearAllPoints()
-    specMenuFrame:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", 0, -2)
+    specMenuFrame:SetPoint("TOPRIGHT", anchorFrame, "BOTTOMRIGHT", 0, -2)
     specMenuAnchor = anchorFrame
     specMenuFrame:Show()
 end
 
--- Minimap button so players can open ForeverBagSweep anytime (even away from vendor/mailbox)
+-- Sort Mode dropdown menu (Value / Name / Type)
+local sortMenuFrame = nil
+local sortMenuButtons = {}
+
+local SORT_OPTIONS = {
+    { key = "value", label = "Value", desc = "Highest vendor gold first" },
+    { key = "name",  label = "Name",  desc = "Alphabetical (A to Z)" },
+    { key = "type",  label = "Type",  desc = "Grouped by category (Herb, Metal & Stone, Cloth, etc.)" },
+}
+
+local function hideSortMenu()
+    if sortMenuFrame then
+        sortMenuFrame:Hide()
+    end
+end
+
+UI.HideSortMenu = hideSortMenu
+
+function UI.ToggleSortMenu(anchorFrame)
+    if sortMenuFrame and sortMenuFrame:IsShown() then
+        hideSortMenu()
+        return
+    end
+    if not sortMenuFrame then
+        local m = CreateFrame("Frame", "ForeverBagSweepSortMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        m:SetFrameStrata("TOOLTIP")
+        m:SetWidth(250)
+        m:SetClampedToScreen(true)
+        m:EnableMouse(true)
+        createPanelBackdrop(m, 0.06, 0.07, 0.10, 0.98, 10)
+        m:Hide()
+        sortMenuFrame = m
+    end
+
+    local currentMode = (ns.GetDB().sortMode or "value")
+    local rowH = 30
+
+    for i, opt in ipairs(SORT_OPTIONS) do
+        local btn = sortMenuButtons[i]
+        if not btn then
+            btn = CreateFrame("Button", nil, sortMenuFrame)
+            btn:SetHeight(rowH)
+
+            local sel = btn:CreateTexture(nil, "BACKGROUND")
+            sel:SetAllPoints(btn)
+            sel:SetColorTexture(0.15, 0.45, 0.65, 0.45)
+            sel:Hide()
+            btn.sel = sel
+
+            local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints(btn)
+            hl:SetColorTexture(1, 1, 1, 0.12)
+
+            local titleFS = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            titleFS:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -3)
+            titleFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+            titleFS:SetJustifyH("LEFT")
+            btn.titleFS = titleFS
+
+            local subFS = btn:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            subFS:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 8, 3)
+            subFS:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+            subFS:SetJustifyH("LEFT")
+            subFS:SetWordWrap(false)
+            btn.subFS = subFS
+
+            sortMenuButtons[i] = btn
+        end
+
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", sortMenuFrame, "TOPLEFT", 6, -6 - (i - 1) * rowH)
+        btn:SetPoint("TOPRIGHT", sortMenuFrame, "TOPRIGHT", -6, -6 - (i - 1) * rowH)
+
+        local isSelected = (currentMode == opt.key)
+        btn.titleFS:SetText((isSelected and "|cff33ff66* " or "") .. opt.label .. (isSelected and "|r" or ""))
+        btn.subFS:SetText(opt.desc)
+        if isSelected then btn.sel:Show() else btn.sel:Hide() end
+
+        btn:SetScript("OnClick", function()
+            ns.GetDB().sortMode = opt.key
+            hideSortMenu()
+            UI.Refresh()
+        end)
+
+        btn:Show()
+    end
+
+    sortMenuFrame:SetHeight(12 + #SORT_OPTIONS * rowH)
+    sortMenuFrame:ClearAllPoints()
+    sortMenuFrame:SetPoint("TOPRIGHT", anchorFrame, "BOTTOMRIGHT", 0, -2)
+    sortMenuFrame:Show()
+end
+
+-- Minimap button
 local minimapBtn = nil
 
 local function positionMinimapButton(btn, angleDeg)

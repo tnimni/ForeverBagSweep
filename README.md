@@ -35,11 +35,15 @@ A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans you
 4. Fully restart World of Warcraft: Forever (new addon folders require a client restart, not just `/reload`).
 5. On the character select screen, click **AddOns** and verify **ForeverBagSweep** is enabled.
 
-### Option 2: Install via Git (macOS / Linux)
+### Option 2: Install via Git & Script (macOS — Recommended)
 
 ```bash
 git clone https://github.com/tnimni/ForeverBagSweep.git
-cp -R ForeverBagSweep/ForeverBagSweep "/Applications/World of Warcraft/_forever_/Interface/AddOns/ForeverBagSweep"
+cd ForeverBagSweep
+./install.sh              # Install current branch (auto-backs up existing install)
+./install.sh redesign     # Install the redesigned UI ('ui-redesign' branch)
+./install.sh previous     # Replace with previous version ('main' branch)
+./install.sh status       # Check which version is currently installed
 ```
 
 ### Option 2 (Windows PowerShell)
