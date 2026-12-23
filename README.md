@@ -40,9 +40,8 @@ A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans you
 ```bash
 git clone https://github.com/tnimni/ForeverBagSweep.git
 cd ForeverBagSweep
-./install.sh              # Install current branch (auto-backs up existing install)
-./install.sh redesign     # Install the redesigned UI ('ui-redesign' branch)
-./install.sh previous     # Replace with previous version ('main' branch)
+./install.sh              # Install latest version from 'main' (auto-backs up existing install)
+./install.sh previous     # Replace with previous version (backup or v1.7.0 tag)
 ./install.sh status       # Check which version is currently installed
 ```
 

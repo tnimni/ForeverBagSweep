@@ -20,10 +20,9 @@ print_usage() {
 ForeverBagSweep Installer (macOS)
 
 Usage:
-  ./install.sh              Install the currently checked-out branch (backs up existing install)
-  ./install.sh redesign     Install the redesigned UI directly from the 'ui-redesign' branch
-  ./install.sh previous     Replace installed addon with the previous version ('main' branch)
-  ./install.sh revert       Alias for 'previous' (restores 'main' or saved backup)
+  ./install.sh              Install latest ForeverBagSweep from 'main' (backs up existing install)
+  ./install.sh previous     Replace installed addon with the previous version (v1.7.0 / backup)
+  ./install.sh revert       Alias for 'previous'
   ./install.sh status       Show currently installed addon version
 
 Environment:
@@ -83,23 +82,27 @@ install_from_branch() {
 CMD="${1:-install}"
 
 case "$CMD" in
-    install)
+    install|main)
+        backup_existing
+        if git -C "$SCRIPT_DIR" rev-parse --verify "main" >/dev/null 2>&1; then
+            install_from_branch "main"
+        else
+            install_from_dir "${SCRIPT_DIR}/${ADDON_NAME}"
+        fi
+        ;;
+    local)
         backup_existing
         install_from_dir "${SCRIPT_DIR}/${ADDON_NAME}"
         ;;
-    redesign|ui-redesign)
-        backup_existing
-        install_from_branch "ui-redesign"
-        ;;
-    previous|revert|main)
-        if git -C "$SCRIPT_DIR" rev-parse --verify "main" >/dev/null 2>&1; then
-            echo "Restoring previous stable version from 'main' branch..."
-            install_from_branch "main"
-        elif [[ -d "$BACKUP_DIR" ]]; then
+    previous|revert)
+        if [[ -d "$BACKUP_DIR" ]]; then
             echo "Restoring previous version from local backup..."
             install_from_dir "$BACKUP_DIR"
+        elif git -C "$SCRIPT_DIR" rev-parse --verify "v1.7.0" >/dev/null 2>&1; then
+            echo "Restoring previous version from tag 'v1.7.0'..."
+            install_from_branch "v1.7.0"
         else
-            echo "Error: Neither 'main' branch nor local backup (.backup/${ADDON_NAME}) was found."
+            echo "Error: Neither local backup (.backup/${ADDON_NAME}) nor tag 'v1.7.0' was found."
             exit 1
         fi
         ;;
