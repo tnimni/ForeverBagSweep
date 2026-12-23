@@ -23,6 +23,7 @@ local selectedForSale = {
     sellEquipment = {},
     unneededItems = {},
     craftingReagents = {},
+    miscItems = {},
 }
 local selectedBank = {
     toBank = {},
@@ -58,6 +59,13 @@ local NAV_GROUPS = {
                 color = { 0.95, 0.65, 0.2 },
                 title = "Crafting Reagents",
                 subtitle = "Select herbs, ore, cloth, leather, or mats to sell at a vendor or mail to an alt.",
+            },
+            {
+                key = "miscItems",
+                label = "Misc",
+                color = { 0.85, 0.55, 0.72 },
+                title = "Misc & Consumables",
+                subtitle = "Bandages, food, drink, potions, scrolls, ammo, and miscellaneous bag items to sell or keep.",
             },
         },
     },
@@ -252,7 +260,7 @@ function UI.SellActiveTab()
         ns.Print("Open a vendor window first to sell items.")
         return
     end
-    if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
+    if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" and activeTab ~= "miscItems" then
         return
     end
 
@@ -854,6 +862,7 @@ local function updateSidebarVisuals(results, suggested)
         sellEquipment    = #(results.sellEquipment or {}),
         unneededItems    = #(results.unneededItems or {}),
         craftingReagents = #(results.craftingReagents or {}),
+        miscItems        = #(results.miscItems or {}),
         boeItems         = #(results.boeItems or {}),
         setEquipment     = #(results.setEquipment or {}),
         suggestSet       = (suggested and suggested.swapCount) or 0,
@@ -922,6 +931,7 @@ function UI.Refresh()
     pruneSelectedForSale("sellEquipment", results.sellEquipment)
     pruneSelectedForSale("unneededItems", results.unneededItems)
     pruneSelectedForSale("craftingReagents", results.craftingReagents)
+    pruneSelectedForSale("miscItems", results.miscItems)
     updateSidebarVisuals(results, suggested)
 
     -- Header location badge
@@ -980,7 +990,7 @@ function UI.Refresh()
     mainFrame.listContainer:Show()
     mainFrame.footerBar:Show()
 
-    local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems" or activeTab == "craftingReagents")
+    local isSellTab = (activeTab == "sellEquipment" or activeTab == "unneededItems" or activeTab == "craftingReagents" or activeTab == "miscItems")
     local bankItems, bankUncached = nil, 0
     local listTopOffset = -52
 
@@ -1067,6 +1077,8 @@ function UI.Refresh()
             mainFrame.emptyText:SetText("All clear — no junk or unusable recipes found.")
         elseif activeTab == "craftingReagents" then
             mainFrame.emptyText:SetText("No crafting reagents or trade goods found in your bags.")
+        elseif activeTab == "miscItems" then
+            mainFrame.emptyText:SetText("No bandages, consumables, or miscellaneous items found in your bags.")
         elseif activeTab == "boeItems" then
             mainFrame.emptyText:SetText("No unbound BoE items or tradeable recipes found.")
         elseif activeTab == "suggestSet" then
@@ -1437,6 +1449,8 @@ function UI.Refresh()
             tabCopper = results.totalUnneededCopper
         elseif activeTab == "craftingReagents" then
             tabCopper = results.totalReagentsCopper
+        elseif activeTab == "miscItems" then
+            tabCopper = results.totalMiscCopper
         end
 
         local selected, selectedCopper = getSelectedForSaleEntries(activeTab, list)
@@ -1694,7 +1708,7 @@ function UI.Init()
     sellSelectAllBtn:SetPoint("LEFT", sellBar, "LEFT", 8, 0)
     sellSelectAllBtn:SetText("Select All")
     sellSelectAllBtn:SetScript("OnClick", function()
-        if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" then
+        if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" and activeTab ~= "miscItems" then
             return
         end
         local results = Scanner.ScanBags()

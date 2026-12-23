@@ -320,6 +320,7 @@ function Scanner.ScanBags()
         sellEquipment = {},
         unneededItems = {},
         craftingReagents = {},
+        miscItems = {},
         setEquipment = {},
         boeItems = {},
         specProfile = specProfile,
@@ -327,6 +328,7 @@ function Scanner.ScanBags()
         totalSellEquipmentCopper = 0,
         totalUnneededCopper = 0,
         totalReagentsCopper = 0,
+        totalMiscCopper = 0,
         totalBoECopper = 0,
         grandTotalCopper = 0,
         uncachedCount = 0,
@@ -537,12 +539,24 @@ function Scanner.ScanBags()
                         results.totalReagentsCopper = results.totalReagentsCopper + totalPrice
 
                     -- 9. Optional: Outdated low-level consumables
-                    elseif db.includeOldConsumables and isConsumable(classID) and itemMinLevel and itemMinLevel > 0 then
-                        if (playerLevel - itemMinLevel) >= 15 then
-                            entry.reason = string.format("Outdated consumable (req lvl %d)", itemMinLevel)
-                            table.insert(results.unneededItems, entry)
-                            results.totalUnneededCopper = results.totalUnneededCopper + totalPrice
+                    elseif db.includeOldConsumables and isConsumable(classID) and itemMinLevel and itemMinLevel > 0 and (playerLevel - itemMinLevel) >= 15 then
+                        entry.reason = string.format("Outdated consumable (req lvl %d)", itemMinLevel)
+                        table.insert(results.unneededItems, entry)
+                        results.totalUnneededCopper = results.totalUnneededCopper + totalPrice
+
+                    -- 10. Misc & Consumables (bandages, food, drink, potions, scrolls, ammo, bags, misc)
+                    else
+                        local catLabel = (itemSubType and itemSubType ~= "" and itemSubType ~= itemType)
+                            and itemSubType
+                            or (itemType or "Misc")
+                        entry.category = catLabel
+                        if unitPrice > 0 then
+                            entry.reason = "[" .. catLabel .. "]"
+                        else
+                            entry.reason = "[" .. catLabel .. "] (No vendor value)"
                         end
+                        table.insert(results.miscItems, entry)
+                        results.totalMiscCopper = results.totalMiscCopper + totalPrice
                     end
                 end
             end
@@ -556,6 +570,7 @@ function Scanner.ScanBags()
     sortEntryList(results.sellEquipment, sortMode)
     sortEntryList(results.unneededItems, sortMode)
     sortEntryList(results.craftingReagents, sortMode)
+    sortEntryList(results.miscItems, sortMode)
 
     table.sort(results.setEquipment, function(a, b)
         if a.reason ~= b.reason then

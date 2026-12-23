@@ -118,13 +118,13 @@ local function printChatReport()
     end
 
     ns.Print(string.format(
-        "Scan complete — Sell Gear: %d (%s) | Unneeded: %d (%s) | Reagents: %d (%s) | BoE: %d | Gear Sets: %d",
+        "Scan complete — Sell Gear: %d (%s) | Unneeded: %d (%s) | Reagents: %d | Misc: %d | BoE: %d | Gear Sets: %d",
         #results.sellEquipment,
         Compat.FormatMoney(results.totalSellEquipmentCopper),
         #results.unneededItems,
         Compat.FormatMoney(results.totalUnneededCopper),
         #results.craftingReagents,
-        Compat.FormatMoney(results.totalReagentsCopper),
+        #results.miscItems,
         #results.boeItems,
         #results.setEquipment
     ))
@@ -187,6 +187,7 @@ local function printHelp()
     ns.Print("  /fbs scan — Print full bag scan report to chat")
     ns.Print("  /fbs boe — Open the Mail BoE tab to select and mail BoE items")
     ns.Print("  /fbs reagents — Open the Reagents tab to sell crafting reagents")
+    ns.Print("  /fbs misc — Open the Misc view (bandages, food, potions, misc items)")
     ns.Print("  /fbs sort <value|name|type> — Sort Sell Gear / Unneeded / Reagents lists")
     ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
@@ -219,6 +220,8 @@ local function handleSlashCommand(msg)
         UI.Show("boeItems")
     elseif cmd == "reagents" or cmd == "mats" then
         UI.Show("craftingReagents")
+    elseif cmd == "misc" or cmd == "bandages" then
+        UI.Show("miscItems")
     elseif cmd == "sort" then
         local mode = string.lower((rest or ""):match("^%s*(.-)%s*$"))
         if mode ~= "value" and mode ~= "name" and mode ~= "type" then
