@@ -6,6 +6,14 @@ ADDON_NAME="ForeverBagSweep"
 WOW_ADDONS_DIR="${WOW_ADDONS_DIR:-/Applications/World of Warcraft/_forever_/Interface/AddOns}"
 TARGET_DIR="${WOW_ADDONS_DIR}/${ADDON_NAME}"
 BACKUP_DIR="${SCRIPT_DIR}/.backup/${ADDON_NAME}"
+TMP_DIR=""
+
+cleanup() {
+    if [[ -n "${TMP_DIR:-}" && -d "$TMP_DIR" ]]; then
+        rm -rf "$TMP_DIR"
+    fi
+}
+trap cleanup EXIT
 
 print_usage() {
     cat <<EOF
@@ -67,11 +75,9 @@ install_from_branch() {
         echo "Error: git branch '$branch' not found."
         exit 1
     fi
-    local tmp_dir
-    tmp_dir="$(mktemp -d)"
-    trap 'rm -rf "$tmp_dir"' EXIT
-    git -C "$SCRIPT_DIR" archive "$branch" "$ADDON_NAME" | tar -x -C "$tmp_dir"
-    install_from_dir "$tmp_dir/$ADDON_NAME"
+    TMP_DIR="$(mktemp -d)"
+    git -C "$SCRIPT_DIR" archive "$branch" "$ADDON_NAME" | tar -x -C "$TMP_DIR"
+    install_from_dir "$TMP_DIR/$ADDON_NAME"
 }
 
 CMD="${1:-install}"
