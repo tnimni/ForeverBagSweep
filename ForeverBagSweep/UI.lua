@@ -34,6 +34,7 @@ local pendingMailRecipient = nil
 local pendingMailLabel = "BoE"
 local pendingMailSentTotal = 0
 local syncingRecipientText = false
+local armedMultiDeleteTab = nil
 
 local NAV_GROUPS = {
     {
@@ -142,7 +143,7 @@ local function createPanelBackdrop(frame, r, g, b, a, edgeSize)
     end
 end
 
--- Confirmation dialog for permanently destroying non-grey items
+-- Confirmation dialog for permanently destroying a single non-grey item
 if StaticPopupDialogs then
     StaticPopupDialogs["FOREVERBAGSWEEP_CONFIRM_DESTROY"] = {
         text = "Permanently destroy %s?\n\nThis item cannot be recovered.",
@@ -163,6 +164,23 @@ if StaticPopupDialogs then
             else
                 UI.Refresh()
             end
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
+
+    StaticPopupDialogs["FOREVERBAGSWEEP_CONFIRM_MULTI_DESTROY"] = {
+        text = "Permanently destroy %d selected item(s)?\n\nIncludes non-grey items (e.g. %s).\nClick Destroy to delete the first item, then click 'Delete Next' for each remaining item.",
+        button1 = "Destroy",
+        button2 = "Cancel",
+        OnAccept = function(_, data)
+            if not data or not data.tabKey then
+                return
+            end
+            armedMultiDeleteTab = data.tabKey
+            UI.DeleteNextSelected(true)
         end,
         timeout = 0,
         whileDead = true,
@@ -211,8 +229,8 @@ end
 
 -- Selection helpers
 local function isSelectableForTab(tabKey, entry)
-    if tabKey == "craftingReagents" then
-        return (entry.totalPrice > 0) or (not entry.isBound)
+    if tabKey == "sellEquipment" or tabKey == "unneededItems" or tabKey == "craftingReagents" or tabKey == "miscItems" then
+        return true
     end
     return entry.totalPrice > 0
 end
@@ -372,6 +390,79 @@ function UI.SellActiveTab()
         mainFrame.primaryBtn:Disable()
     end
     sellQueue(queue, 1, 0, 0)
+end
+
+-- Multi-delete: destroys 1 selected item per hardware click (Blizzard protects DeleteCursorItem to 1/click)
+function UI.DeleteNextSelected(skipConfirm)
+    if InCombatLockdown and InCombatLockdown() then
+        ns.Print("Cannot destroy items while in combat.")
+        return
+    end
+    if activeTab ~= "sellEquipment" and activeTab ~= "unneededItems" and activeTab ~= "craftingReagents" and activeTab ~= "miscItems" then
+        return
+    end
+
+    local results = Scanner.ScanBags()
+    local list = results[activeTab] or {}
+    pruneSelectedForSale(activeTab, list)
+    local selected = getSelectedForSaleEntries(activeTab, list)
+
+    local targets = {}
+    local firstNonGrey = nil
+    for _, entry in ipairs(selected) do
+        if not entry.isLocked and not (entry.setNames and #entry.setNames > 0) then
+            table.insert(targets, entry)
+            if not firstNonGrey and (entry.quality or 1) > 0 then
+                firstNonGrey = entry
+            end
+        end
+    end
+
+    if #targets == 0 then
+        armedMultiDeleteTab = nil
+        ns.Print("No selected items available to delete.")
+        UI.Refresh()
+        return
+    end
+
+    -- Confirm once per batch if any selected item is Common+ (quality > 0)
+    if (not skipConfirm) and firstNonGrey and armedMultiDeleteTab ~= activeTab then
+        if StaticPopup_Show then
+            local sampleName = firstNonGrey.link or firstNonGrey.name or "item"
+            local dialog = StaticPopup_Show("FOREVERBAGSWEEP_CONFIRM_MULTI_DESTROY", #targets, sampleName)
+            if dialog then
+                dialog.data = { tabKey = activeTab }
+            end
+        end
+        return
+    end
+
+    -- Destroy the first target directly inside this hardware click
+    local target = targets[1]
+    local ok, err = Compat.DestroyBagItem(target.bag, target.slot, target.itemID)
+    if ok then
+        selectedForSale[activeTab][target.slotKey] = nil
+        local label = target.link or target.name or "item"
+        if target.stackCount and target.stackCount > 1 then
+            label = label .. " x" .. target.stackCount
+        end
+        local remaining = #targets - 1
+        if remaining > 0 then
+            armedMultiDeleteTab = activeTab
+            ns.Print(string.format("Destroyed %s (%d selected remaining — click Delete Next).", label, remaining))
+        else
+            armedMultiDeleteTab = nil
+            ns.Print("Destroyed " .. label .. " (all selected items deleted).")
+        end
+    elseif err == "combat" then
+        ns.Print("Cannot destroy items while in combat.")
+    end
+
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.2, UI.Refresh)
+    else
+        UI.Refresh()
+    end
 end
 
 -- Mailing helpers (BoE & Reagents)
@@ -1535,27 +1626,55 @@ function UI.Refresh()
         end
 
         local selected, selectedCopper = getSelectedForSaleEntries(activeTab, list)
+        if #selected == 0 and armedMultiDeleteTab == activeTab then
+            armedMultiDeleteTab = nil
+        end
+
         mainFrame.totalText:SetText(string.format(
             "View Value: %s   |   Sell Gear + Unneeded: %s",
             Compat.FormatMoney(tabCopper),
             Compat.FormatMoney(results.grandTotalCopper)
         ))
 
+        local vendorableSelected = 0
+        for _, entry in ipairs(selected) do
+            if entry.totalPrice > 0 then
+                vendorableSelected = vendorableSelected + 1
+            end
+        end
+
         if #selected > 0 then
             mainFrame.sellSelText:SetText(string.format("|cff00ccffSelected:|r %d item(s)  (%s)", #selected, Compat.FormatMoney(selectedCopper)))
-            mainFrame.primaryBtn:SetText(string.format("Sell Selected (%d)", #selected))
-            if ns.isAtMerchant and not sellingInProgress then
-                mainFrame.primaryBtn:Enable()
+            if ns.isAtMerchant and vendorableSelected > 0 then
+                mainFrame.primaryBtn:SetText(string.format("Sell Selected (%d)", vendorableSelected))
+                mainFrame.primaryBtn:SetScript("OnClick", UI.SellActiveTab)
+                if not sellingInProgress then
+                    mainFrame.primaryBtn:Enable()
+                else
+                    mainFrame.primaryBtn:Disable()
+                end
             else
-                mainFrame.primaryBtn:Disable()
+                local delLabel = (armedMultiDeleteTab == activeTab)
+                    and string.format("|cffff6060Delete Next (%d)|r", #selected)
+                    or string.format("|cffff6060Delete Selected (%d)|r", #selected)
+                mainFrame.primaryBtn:SetText(delLabel)
+                mainFrame.primaryBtn:SetScript("OnClick", function()
+                    UI.DeleteNextSelected(false)
+                end)
+                if not (InCombatLockdown and InCombatLockdown()) then
+                    mainFrame.primaryBtn:Enable()
+                else
+                    mainFrame.primaryBtn:Disable()
+                end
             end
         else
             if activeTab == "craftingReagents" then
-                mainFrame.sellSelText:SetText("|cff8e98a8Check reagents to sell at vendor or mail below|r")
+                mainFrame.sellSelText:SetText("|cff8e98a8Check reagents to sell, mail, or delete|r")
             else
-                mainFrame.sellSelText:SetText("|cff8e98a8Check items to multi-sell, or click Sell All|r")
+                mainFrame.sellSelText:SetText("|cff8e98a8Check items to multi-sell or multi-delete|r")
             end
             mainFrame.primaryBtn:SetText("Sell All")
+            mainFrame.primaryBtn:SetScript("OnClick", UI.SellActiveTab)
             if ns.isAtMerchant and tabCopper > 0 and not sellingInProgress then
                 mainFrame.primaryBtn:Enable()
             else
@@ -1563,7 +1682,6 @@ function UI.Refresh()
             end
         end
 
-        mainFrame.primaryBtn:SetScript("OnClick", UI.SellActiveTab)
         mainFrame.primaryBtn:Show()
         mainFrame.rescanBtn:ClearAllPoints()
         mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.primaryBtn, "LEFT", -8, 0)
@@ -1729,6 +1847,7 @@ function UI.Init()
 
         btn:SetScript("OnClick", function()
             activeTab = meta.key
+            armedMultiDeleteTab = nil
             UI.Refresh()
         end)
 
@@ -1810,6 +1929,7 @@ function UI.Init()
         if selectedForSale[activeTab] then
             selectedForSale[activeTab] = {}
         end
+        armedMultiDeleteTab = nil
         UI.Refresh()
     end)
 
@@ -2362,7 +2482,7 @@ function UI.Init()
     f.totalText = totalText
 
     local primaryBtn = CreateFrame("Button", nil, footerBar, "UIPanelButtonTemplate")
-    primaryBtn:SetSize(138, 22)
+    primaryBtn:SetSize(150, 22)
     primaryBtn:SetPoint("RIGHT", footerBar, "RIGHT", -10, 0)
     primaryBtn:SetText("Sell All")
     primaryBtn:Hide()
@@ -2471,6 +2591,7 @@ function UI.Init()
 
     f:HookScript("OnHide", function()
         acDropdown:Hide()
+        armedMultiDeleteTab = nil
         if UI.HideSpecMenu then UI.HideSpecMenu() end
         if UI.HideSortMenu then UI.HideSortMenu() end
     end)
