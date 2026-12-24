@@ -142,6 +142,73 @@ local function createPanelBackdrop(frame, r, g, b, a, edgeSize)
     end
 end
 
+-- Confirmation dialog for permanently destroying non-grey items
+if StaticPopupDialogs then
+    StaticPopupDialogs["FOREVERBAGSWEEP_CONFIRM_DESTROY"] = {
+        text = "Permanently destroy %s?\n\nThis item cannot be recovered.",
+        button1 = "Destroy",
+        button2 = "Cancel",
+        OnAccept = function(_, data)
+            if not data then
+                return
+            end
+            local ok, err = Compat.DestroyBagItem(data.bag, data.slot, data.itemID)
+            if ok then
+                ns.Print("Destroyed " .. (data.link or data.name or "item") .. ".")
+            elseif err == "combat" then
+                ns.Print("Cannot destroy items while in combat.")
+            end
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.2, UI.Refresh)
+            else
+                UI.Refresh()
+            end
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
+end
+
+local function requestDestroyEntry(entry)
+    if InCombatLockdown and InCombatLockdown() then
+        ns.Print("Cannot destroy items while in combat.")
+        return
+    end
+    if entry.setNames and #entry.setNames > 0 then
+        ns.Print("Equipment Manager set items are protected and cannot be destroyed here.")
+        return
+    end
+    local label = entry.link or entry.name or "this item"
+    if entry.stackCount and entry.stackCount > 1 then
+        label = label .. " x" .. entry.stackCount
+    end
+    -- Grey (Poor quality) items destroy immediately on click; higher quality asks confirmation
+    if (entry.quality or 1) == 0 then
+        local ok = Compat.DestroyBagItem(entry.bag, entry.slot, entry.itemID)
+        if ok then
+            ns.Print("Destroyed " .. label .. ".")
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.2, UI.Refresh)
+        else
+            UI.Refresh()
+        end
+    elseif StaticPopup_Show then
+        local dialog = StaticPopup_Show("FOREVERBAGSWEEP_CONFIRM_DESTROY", label)
+        if dialog then
+            dialog.data = {
+                bag = entry.bag,
+                slot = entry.slot,
+                itemID = entry.itemID,
+                link = entry.link,
+                name = entry.name,
+            }
+        end
+    end
+end
+
 -- Selection helpers
 local function isSelectableForTab(tabKey, entry)
     if tabKey == "craftingReagents" then
@@ -1340,28 +1407,42 @@ function UI.Refresh()
                 if entry.isEquippable then
                     setupRowEquipButton(row.equipBtn, entry)
                 end
-                row.actionBtn1:SetText("Sell")
-                row.actionBtn1:Show()
+
+                local canSellNow = ns.isAtMerchant and entry.totalPrice > 0
+                if canSellNow then
+                    row.actionBtn1:SetText("Sell")
+                    row.actionBtn1:Show()
+                    if not entry.isLocked and not sellingInProgress then
+                        row.actionBtn1:Enable()
+                    else
+                        row.actionBtn1:Disable()
+                    end
+                    row.actionBtn1:SetScript("OnClick", function()
+                        if ns.isAtMerchant and not entry.isLocked then
+                            Compat.UseContainerItem(entry.bag, entry.slot)
+                            if C_Timer and C_Timer.After then
+                                C_Timer.After(0.2, UI.Refresh)
+                            else
+                                UI.Refresh()
+                            end
+                        end
+                    end)
+                else
+                    row.actionBtn1:SetText("|cffff6060Delete|r")
+                    row.actionBtn1:Show()
+                    if not entry.isLocked and not (InCombatLockdown and InCombatLockdown()) then
+                        row.actionBtn1:Enable()
+                    else
+                        row.actionBtn1:Disable()
+                    end
+                    row.actionBtn1:SetScript("OnClick", function()
+                        requestDestroyEntry(entry)
+                    end)
+                end
+
                 row.actionBtn2:SetText("Keep")
                 row.actionBtn2:Enable()
                 row.actionBtn2:Show()
-
-                if ns.isAtMerchant and entry.totalPrice > 0 and not entry.isLocked and not sellingInProgress then
-                    row.actionBtn1:Enable()
-                else
-                    row.actionBtn1:Disable()
-                end
-
-                row.actionBtn1:SetScript("OnClick", function()
-                    if ns.isAtMerchant and not entry.isLocked then
-                        Compat.UseContainerItem(entry.bag, entry.slot)
-                        if C_Timer and C_Timer.After then
-                            C_Timer.After(0.2, UI.Refresh)
-                        else
-                            UI.Refresh()
-                        end
-                    end
-                end)
 
                 row.actionBtn2:SetScript("OnClick", function()
                     db.keepItems[entry.itemID] = true

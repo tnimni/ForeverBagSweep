@@ -91,6 +91,28 @@ function Compat.EquipBagItem(bagID, slot)
     return false, "unavailable"
 end
 
+-- Permanently destroy an item from a bag slot (must be called from a hardware click event)
+function Compat.DestroyBagItem(bagID, slot, expectedItemID)
+    if InCombatLockdown and InCombatLockdown() then
+        return false, "combat"
+    end
+    local info = Compat.GetContainerItemInfo(bagID, slot)
+    if not info or (expectedItemID and info.itemID ~= expectedItemID) then
+        return false, "missing"
+    end
+    if info.isLocked then
+        return false, "locked"
+    end
+    if not DeleteCursorItem then
+        return false, "unavailable"
+    end
+    Compat.ClearCursor()
+    Compat.PickupContainerItem(bagID, slot)
+    DeleteCursorItem()
+    Compat.ClearCursor()
+    return true
+end
+
 function Compat.GetMaxMailAttachments()
     return ATTACHMENTS_MAX_SEND or 12
 end
