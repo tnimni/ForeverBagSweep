@@ -21,6 +21,7 @@ A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans you
 - **Unusable Item Highlighting**: Items your character cannot equip or use (wrong armor/weapon proficiency, class/race restriction, level, profession, reputation, or already known) are highlighted with a red-tinted icon, subtle red row shading, a **`[Can't Use]`** badge, and the exact unmet requirement.
 - **Open Anytime**: Click the draggable **Minimap button** (Left-Click to open/close, Right-Click for a chat scan), bind a key under **Options → Keybindings → AddOns → ForeverBagSweep**, or type `/fbs`.
 - **Destroy & Multi-Delete Items**: On **Sell Gear**, **Unneeded**, **Reagents**, and **Misc**, unsellable items (or any item when away from a vendor) show a red **`Delete`** button, and checking multiple items enables **`Delete Selected (N)`** → **`Delete Next (N-1)`** in the footer (confirming once per batch if any non-grey item is included, then deleting 1 item per click in compliance with WoW's hardware-click rule). Equipment Manager set gear is always protected.
+- **One-Click Sort Bags & Sort Bank**: Click **`Sort Bags`** in the footer (or **`Sort Bank`** when viewing `Bank -> Bags` at a banker) to restack and organize your physical bags, or run `/fbs sortbags` / `/fbs sortbank`.
 - **Keep List**: Click **Keep** on any row to permanently protect an item from sell suggestions.
 
 ## Installation
@@ -82,6 +83,8 @@ Pull the latest changes and copy the `ForeverBagSweep` folder over your existing
 | `/fbs reagents` or `/fbs mats` | Open the **Reagents** tab to sell crafting reagents |
 | `/fbs misc` | Open **Misc & Consumables** (bandages, food, potions, misc items) |
 | `/fbs sort <value\|name\|type>` | Sort items by vendor value, name (A–Z), or category/type (Herbs, Metal & Stone, Cloth, etc.) |
+| `/fbs sortbags` | Restack and sort your player bags |
+| `/fbs sortbank` | Restack and sort your bank bags (when at a banker) |
 | `/fbs mailto <name>` | Set the default recipient character for BoE mail |
 | `/fbs sets` | Open the protected **Gear Sets** tab |
 | `/fbs suggest` | Open the **Suggest Set** tab to build/equip an optimal set for your selected spec |

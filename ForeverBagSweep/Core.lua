@@ -189,6 +189,8 @@ local function printHelp()
     ns.Print("  /fbs reagents — Open the Reagents tab to sell crafting reagents")
     ns.Print("  /fbs misc — Open the Misc view (bandages, food, potions, misc items)")
     ns.Print("  /fbs sort <value|name|type> — Sort Sell Gear / Unneeded / Reagents lists")
+    ns.Print("  /fbs sortbags — Restack and sort your player bags")
+    ns.Print("  /fbs sortbank — Restack and sort your bank bags (when at a banker)")
     ns.Print("  /fbs mailto <name> — Set default recipient for mailing BoE items")
     ns.Print("  /fbs sets — Show Equipment Manager set items in bags")
     ns.Print("  /fbs suggest — Open the Suggest Set tab for your selected spec")
@@ -231,6 +233,38 @@ local function handleSlashCommand(msg)
         ns.GetDB().sortMode = mode
         ns.Print("Sort order set to |cff00ccff" .. mode .. "|r.")
         UI.Refresh()
+    elseif cmd == "sortbags" then
+        local ok, err = Compat.SortBags()
+        if ok then
+            ns.Print("Sorted player bags.")
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.4, UI.Refresh)
+            else
+                UI.Refresh()
+            end
+        elseif err == "combat" then
+            ns.Print("Cannot sort bags while in combat.")
+        else
+            ns.Print("Bag sorting API is unavailable.")
+        end
+    elseif cmd == "sortbank" then
+        if not ns.isAtBank then
+            ns.Print("Open your Bank first to sort bank bags.")
+            return
+        end
+        local ok, err = Compat.SortBankBags()
+        if ok then
+            ns.Print("Sorted Bank bags.")
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.4, UI.Refresh)
+            else
+                UI.Refresh()
+            end
+        elseif err == "combat" then
+            ns.Print("Cannot sort bank bags while in combat.")
+        else
+            ns.Print("Bank sorting API is unavailable.")
+        end
     elseif cmd == "mailto" then
         local name = (rest or ""):match("^%s*(.-)%s*$")
         if name == "" then

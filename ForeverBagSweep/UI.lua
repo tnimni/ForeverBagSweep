@@ -1551,6 +1551,23 @@ function UI.Refresh()
     mainFrame.rescanBtn:ClearAllPoints()
     mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.footerBar, "RIGHT", -10, 0)
 
+    local isSortBankMode = (activeTab == "bankTransfer" and bankMode == "toBags")
+    if isSortBankMode then
+        mainFrame.sortBagsBtn:SetText("Sort Bank")
+        if ns.isAtBank and not (InCombatLockdown and InCombatLockdown()) then
+            mainFrame.sortBagsBtn:Enable()
+        else
+            mainFrame.sortBagsBtn:Disable()
+        end
+    else
+        mainFrame.sortBagsBtn:SetText("Sort Bags")
+        if not (InCombatLockdown and InCombatLockdown()) then
+            mainFrame.sortBagsBtn:Enable()
+        else
+            mainFrame.sortBagsBtn:Disable()
+        end
+    end
+
     if activeTab == "bankTransfer" then
         local selected = getSelectedBankEntries(bankMode, list)
         local modeTitle = (bankMode == "toBank") and "Bags -> Bank" or "Bank -> Bags"
@@ -2489,11 +2506,70 @@ function UI.Init()
     f.primaryBtn = primaryBtn
 
     local rescanBtn = CreateFrame("Button", nil, footerBar, "UIPanelButtonTemplate")
-    rescanBtn:SetSize(78, 22)
+    rescanBtn:SetSize(72, 22)
     rescanBtn:SetPoint("RIGHT", footerBar, "RIGHT", -10, 0)
     rescanBtn:SetText("Rescan")
     rescanBtn:SetScript("OnClick", UI.Refresh)
     f.rescanBtn = rescanBtn
+
+    local sortBagsBtn = CreateFrame("Button", nil, footerBar, "UIPanelButtonTemplate")
+    sortBagsBtn:SetSize(82, 22)
+    sortBagsBtn:SetPoint("RIGHT", rescanBtn, "LEFT", -6, 0)
+    sortBagsBtn:SetText("Sort Bags")
+    sortBagsBtn:SetScript("OnClick", function()
+        local ok, err
+        if activeTab == "bankTransfer" and bankMode == "toBags" then
+            if not ns.isAtBank then
+                ns.Print("Open your Bank first to sort bank bags.")
+                return
+            end
+            ok, err = Compat.SortBankBags()
+            if ok then
+                ns.Print("Sorted Bank bags.")
+            end
+        else
+            ok, err = Compat.SortBags()
+            if ok then
+                ns.Print("Sorted player bags.")
+            end
+        end
+        if not ok then
+            if err == "combat" then
+                ns.Print("Cannot sort bags while in combat.")
+            else
+                ns.Print("Bag sorting API is unavailable.")
+            end
+            return
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.4, UI.Refresh)
+        else
+            UI.Refresh()
+        end
+    end)
+    sortBagsBtn:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            if activeTab == "bankTransfer" and bankMode == "toBags" then
+                GameTooltip:SetText("Sort Bank", 1, 1, 1)
+                GameTooltip:AddLine("Restack and sort all items in your Bank bags.", 0.85, 0.85, 0.85, true)
+            else
+                GameTooltip:SetText("Sort Bags", 1, 1, 1)
+                GameTooltip:AddLine("Restack and organize all items in your player bags.", 0.85, 0.85, 0.85, true)
+            end
+            GameTooltip:Show()
+        end
+    end)
+    sortBagsBtn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    f.sortBagsBtn = sortBagsBtn
+
+    totalText:SetPoint("RIGHT", sortBagsBtn, "LEFT", -8, 0)
+    totalText:SetJustifyH("LEFT")
+    totalText:SetWordWrap(false)
 
     -- Dedicated Settings Panel (replaces cramped bottom checkboxes)
     local settingsPanel = CreateFrame("Frame", nil, contentPanel, BackdropTemplateMixin and "BackdropTemplate" or nil)

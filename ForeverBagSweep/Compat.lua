@@ -113,6 +113,44 @@ function Compat.DestroyBagItem(bagID, slot, expectedItemID)
     return true
 end
 
+-- Sort player bags using Blizzard's built-in bag sorter
+function Compat.SortBags()
+    if InCombatLockdown and InCombatLockdown() then
+        return false, "combat"
+    end
+    if C_Container and C_Container.SortBags then
+        C_Container.SortBags()
+        return true
+    elseif SortBags then
+        SortBags()
+        return true
+    end
+    return false, "unavailable"
+end
+
+-- Sort bank bags (and reagent bank if unlocked) when at a banker
+function Compat.SortBankBags()
+    if InCombatLockdown and InCombatLockdown() then
+        return false, "combat"
+    end
+    local sorted = false
+    if C_Container and C_Container.SortBankBags then
+        C_Container.SortBankBags()
+        sorted = true
+    elseif SortBankBags then
+        SortBankBags()
+        sorted = true
+    end
+    if C_Container and C_Container.SortReagentBankBags and IsReagentBankUnlocked and IsReagentBankUnlocked() then
+        C_Container.SortReagentBankBags()
+        sorted = true
+    end
+    if sorted then
+        return true
+    end
+    return false, "unavailable"
+end
+
 function Compat.GetMaxMailAttachments()
     return ATTACHMENTS_MAX_SEND or 12
 end
