@@ -252,14 +252,9 @@ local function handleSlashCommand(msg)
             ns.Print("Open your Bank first to sort bank bags.")
             return
         end
-        local ok, err = Compat.SortBankBags()
+        local ok, err = Compat.SortBankBags(UI.Refresh)
         if ok then
-            ns.Print("Sorted Bank bags.")
-            if C_Timer and C_Timer.After then
-                C_Timer.After(0.4, UI.Refresh)
-            else
-                UI.Refresh()
-            end
+            ns.Print("Sorting Bank bags...")
         elseif err == "combat" then
             ns.Print("Cannot sort bank bags while in combat.")
         else
@@ -483,6 +478,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         UI.OnMailSendResult(false)
     elseif event == "BANKFRAME_OPENED" then
         ns.isAtBank = true
+        if UI.InitBankFrameButton then
+            UI.InitBankFrameButton()
+        end
         if UI.IsShown() then
             UI.Refresh()
         end

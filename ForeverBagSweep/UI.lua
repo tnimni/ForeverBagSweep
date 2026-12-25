@@ -1201,6 +1201,13 @@ function UI.Refresh()
                 bankItems = {}
             end
         end
+        if mainFrame.bankSortNowBtn then
+            if ns.isAtBank and not (InCombatLockdown and InCombatLockdown()) then
+                mainFrame.bankSortNowBtn:Enable()
+            else
+                mainFrame.bankSortNowBtn:Disable()
+            end
+        end
         pruneSelectedBank(bankMode, bankItems)
     end
 
@@ -2435,7 +2442,7 @@ function UI.Init()
     end)
 
     local bankSortBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
-    bankSortBtn:SetSize(114, 22)
+    bankSortBtn:SetSize(102, 22)
     bankSortBtn:SetPoint("RIGHT", bankBar, "RIGHT", -8, 0)
     bankSortBtn:SetText("Sort: Value v")
     bankSortBtn:SetScript("OnClick", function(self)
@@ -2447,6 +2454,37 @@ function UI.Init()
         end
     end)
     f.bankSortBtn = bankSortBtn
+
+    local bankSortNowBtn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
+    bankSortNowBtn:SetSize(80, 22)
+    bankSortNowBtn:SetPoint("RIGHT", bankSortBtn, "LEFT", -6, 0)
+    bankSortNowBtn:SetText("Sort Bank")
+    bankSortNowBtn:SetScript("OnClick", function()
+        if not ns.isAtBank then
+            ns.Print("Open your Bank first to sort bank bags.")
+            return
+        end
+        local ok, err = Compat.SortBankBags(UI.Refresh)
+        if ok then
+            ns.Print("Sorting Bank bags...")
+        elseif err == "combat" then
+            ns.Print("Cannot sort bank bags while in combat.")
+        end
+    end)
+    bankSortNowBtn:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Sort Bank", 1, 1, 1)
+            GameTooltip:AddLine("Restack and organize all items in your Bank bags.", 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end
+    end)
+    bankSortNowBtn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    f.bankSortNowBtn = bankSortNowBtn
 
     -- Column Header Strip
     local colHeader = CreateFrame("Frame", nil, contentPanel)
@@ -3007,5 +3045,46 @@ function UI.InitMinimapButton()
 
     minimapBtn = btn
     UI.UpdateMinimapButton()
+    return btn
+end
+
+-- Direct "Sort Bank" button attached to Blizzard's BankFrame
+local bankFrameSortBtn = nil
+
+function UI.InitBankFrameButton()
+    if bankFrameSortBtn or not BankFrame then
+        return bankFrameSortBtn
+    end
+
+    local btn = CreateFrame("Button", "ForeverBagSweepBankSortButton", BankFrame, "UIPanelButtonTemplate")
+    btn:SetSize(84, 22)
+    btn:SetPoint("TOPRIGHT", BankFrame, "TOPRIGHT", -34, -4)
+    btn:SetFrameLevel(BankFrame:GetFrameLevel() + 10)
+    btn:SetText("Sort Bank")
+    btn:SetScript("OnClick", function()
+        local ok, err = Compat.SortBankBags(UI.Refresh)
+        if ok then
+            ns.Print("Sorting Bank bags...")
+        elseif err == "combat" then
+            ns.Print("Cannot sort bank bags while in combat.")
+        elseif err == "not_at_bank" then
+            ns.Print("Open your Bank first to sort bank bags.")
+        end
+    end)
+    btn:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("ForeverBagSweep: Sort Bank", 0, 0.8, 1)
+            GameTooltip:AddLine("Restack and organize all items in your Bank bags.", 0.9, 0.9, 0.9, true)
+            GameTooltip:Show()
+        end
+    end)
+    btn:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+
+    bankFrameSortBtn = btn
     return btn
 end

@@ -128,27 +128,157 @@ function Compat.SortBags()
     return false, "unavailable"
 end
 
+-- Fallback manual Bank sorter (restacks partial stacks, then sorts Bank slots by class, quality, name)
+local manualBankSorting = false
+
+local function runManualBankSort(onDone)
+    if manualBankSorting then
+        return
+    end
+    if (InCombatLockdown and InCombatLockdown()) or not ns.isAtBank then
+        if onDone then onDone() end
+        return
+    end
+
+    local bankBags = Compat.GetBankBagIndices()
+    local slots = {}
+    for _, bagID in ipairs(bankBags) do
+        local n = Compat.GetContainerNumSlots(bagID)
+        for slot = 1, n do
+            table.insert(slots, { bag = bagID, slot = slot })
+        end
+    end
+
+    if #slots == 0 then
+        if onDone then onDone() end
+        return
+    end
+
+    manualBankSorting = true
+
+    local function stepSort(pass)
+        if not ns.isAtBank or (InCombatLockdown and InCombatLockdown()) or pass > 250 then
+            manualBankSorting = false
+            if onDone then onDone() end
+            return
+        end
+
+        -- Read current state of all bank slots
+        local items = {}
+        local partialByItemID = {}
+        for idx, s in ipairs(slots) do
+            local info = Compat.GetContainerItemInfo(s.bag, s.slot)
+            if info and info.itemID then
+                if info.isLocked then
+                    -- Wait briefly for previous move lock to clear
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0.12, function() stepSort(pass + 1) end)
+                    else
+                        manualBankSorting = false
+                    end
+                    return
+                end
+                local name, _, quality, _, _, _, _, maxStack, _, _, _, classID = Compat.GetItemInfo(info.hyperlink or info.itemID)
+                local entry = {
+                    idx = idx,
+                    bag = s.bag,
+                    slot = s.slot,
+                    itemID = info.itemID,
+                    stackCount = info.stackCount or 1,
+                    maxStack = maxStack or 1,
+                    name = name or "",
+                    quality = info.quality ~= nil and info.quality or (quality or 1),
+                    classID = classID or 99,
+                }
+                table.insert(items, entry)
+                if entry.maxStack > 1 and entry.stackCount < entry.maxStack then
+                    if partialByItemID[entry.itemID] then
+                        -- Merge this partial stack into the earlier partial stack
+                        local target = partialByItemID[entry.itemID]
+                        Compat.ClearCursor()
+                        Compat.PickupContainerItem(entry.bag, entry.slot)
+                        Compat.PickupContainerItem(target.bag, target.slot)
+                        Compat.ClearCursor()
+                        if C_Timer and C_Timer.After then
+                            C_Timer.After(0.10, function() stepSort(pass + 1) end)
+                        else
+                            manualBankSorting = false
+                        end
+                        return
+                    else
+                        partialByItemID[entry.itemID] = entry
+                    end
+                end
+            end
+        end
+
+        -- Compute desired sorted order: classID asc -> quality desc -> name asc -> stackCount desc
+        local desired = {}
+        for i, it in ipairs(items) do
+            desired[i] = it
+        end
+        table.sort(desired, function(a, b)
+            if a.classID ~= b.classID then return a.classID < b.classID end
+            if a.quality ~= b.quality then return a.quality > b.quality end
+            if a.name ~= b.name then return a.name < b.name end
+            if a.stackCount ~= b.stackCount then return a.stackCount > b.stackCount end
+            return a.idx < b.idx
+        end)
+
+        -- Find first position whose item doesn't match desired item and perform 1 swap
+        for targetIdx, want in ipairs(desired) do
+            local targetSlot = slots[targetIdx]
+            if want.bag ~= targetSlot.bag or want.slot ~= targetSlot.slot then
+                Compat.ClearCursor()
+                Compat.PickupContainerItem(want.bag, want.slot)
+                Compat.PickupContainerItem(targetSlot.bag, targetSlot.slot)
+                Compat.ClearCursor()
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.10, function() stepSort(pass + 1) end)
+                else
+                    manualBankSorting = false
+                end
+                return
+            end
+        end
+
+        -- Already sorted!
+        manualBankSorting = false
+        if onDone then onDone() end
+    end
+
+    stepSort(1)
+end
+
 -- Sort bank bags (and reagent bank if unlocked) when at a banker
-function Compat.SortBankBags()
+function Compat.SortBankBags(onDone)
     if InCombatLockdown and InCombatLockdown() then
         return false, "combat"
     end
+    if not ns.isAtBank then
+        return false, "not_at_bank"
+    end
     local sorted = false
     if C_Container and C_Container.SortBankBags then
-        C_Container.SortBankBags()
-        sorted = true
+        local ok = pcall(C_Container.SortBankBags)
+        if ok then sorted = true end
     elseif SortBankBags then
-        SortBankBags()
-        sorted = true
+        local ok = pcall(SortBankBags)
+        if ok then sorted = true end
     end
     if C_Container and C_Container.SortReagentBankBags and IsReagentBankUnlocked and IsReagentBankUnlocked() then
-        C_Container.SortReagentBankBags()
+        pcall(C_Container.SortReagentBankBags)
         sorted = true
     end
     if sorted then
+        if onDone and C_Timer and C_Timer.After then
+            C_Timer.After(0.4, onDone)
+        end
         return true
     end
-    return false, "unavailable"
+    -- Fallback to manual slot-by-slot sorter if native SortBankBags isn't supported
+    runManualBankSort(onDone)
+    return true
 end
 
 function Compat.GetMaxMailAttachments()
