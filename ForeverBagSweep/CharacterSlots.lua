@@ -62,7 +62,7 @@ local charSpecBar = nil
 local activeHoverSlot = nil
 local hideTimerToken = 0
 
-local FLYOUT_WIDTH = 310
+local FLYOUT_WIDTH = 390
 local FLYOUT_ROW_HEIGHT = 36
 local MAX_VISIBLE_ROWS = 10
 
@@ -127,6 +127,7 @@ local function scanOptionsBySlot()
                                 icon = info.iconFileID or iconTexture,
                                 quality = info.quality ~= nil and info.quality or (itemQuality or 1),
                                 ilvl = detailedIlvl,
+                                equipLoc = equipLoc,
                                 isLocked = info.isLocked or false,
                                 isUnusable = false,
                                 unusableReason = unusableReason,
@@ -252,9 +253,16 @@ local function createFlyoutRow(parent, index)
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     row.icon = icon
 
+    local rankText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    rankText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -3)
+    rankText:SetWidth(98)
+    rankText:SetJustifyH("RIGHT")
+    rankText:SetWordWrap(false)
+    row.rankText = rankText
+
     local nameText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     nameText:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, -1)
-    nameText:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+    nameText:SetPoint("RIGHT", rankText, "LEFT", -6, 0)
     nameText:SetJustifyH("LEFT")
     nameText:SetWordWrap(false)
     row.nameText = nameText
@@ -389,24 +397,26 @@ local function showFlyoutForSlot(slotDef, slotBtn)
 
         row.icon:SetTexture(entry.icon or 134400)
 
-        local badge = ""
+        local rankParts = {}
         if entry.eval and entry.eval.itemRank then
-            badge = string.format(" |cffffd100[#%d]|r", entry.eval.itemRank)
+            local r = entry.eval.itemRank
+            local br = entry.eval.baseRank
+            local rc = (br and r < br) and "|cff33ff66" or "|cffffd100"
+            table.insert(rankParts, string.format("%s#%d|r", rc, r))
         end
         if isUpgrade then
             local pct = entry.eval.pctDiff or 0
-            badge = badge .. ((pct > 0 and pct < 100) and string.format(" |cff33ff66[+%d%%]|r", pct) or " |cff33ff66[Upgrade]|r")
+            table.insert(rankParts, (pct > 0 and pct < 100) and string.format("|cff33ff66+%d%%|r", pct) or "|cff33ff66Up|r")
         elseif isSidegrade then
-            badge = badge .. " |cffffd100[Sidegrade]|r"
+            table.insert(rankParts, "|cffffd100~0%|r")
         elseif entry.eval and entry.eval.pctDiff and entry.eval.pctDiff < 0 then
-            badge = badge .. string.format(" |cff999999[%d%%]|r", entry.eval.pctDiff)
+            table.insert(rankParts, string.format("|cff999999%d%%|r", entry.eval.pctDiff))
         end
-        if entry.setNames and #entry.setNames > 0 then
-            badge = badge .. " |cff4ce666[Set]|r"
-        end
+        row.rankText:SetText(table.concat(rankParts, " "))
 
-        local ilvlStr = (entry.ilvl and entry.ilvl > 0) and string.format(" |cffaaaaaa(%d)|r", entry.ilvl) or ""
-        row.nameText:SetText((entry.link or entry.name) .. ilvlStr .. badge)
+        local setTag = (entry.setNames and #entry.setNames > 0) and " |cff4ce666[Set]|r" or ""
+        local ilvlStr = (entry.ilvl and entry.ilvl > 0) and string.format(" |cffaaaaaa(ilvl %d)|r", entry.ilvl) or ""
+        row.nameText:SetText((entry.link or entry.name) .. ilvlStr .. setTag)
 
         local reason = (entry.eval and entry.eval.shortReason) or "Available to equip"
         local reasonColor = isUpgrade and "|cff66ff88" or (isSidegrade and "|cffffdf70" or "|cffbbbbbb")

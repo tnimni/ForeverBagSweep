@@ -939,23 +939,28 @@ local function createRow(parent, index)
 
     local nameText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     nameText:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, -2)
-    nameText:SetWidth(335)
     nameText:SetJustifyH("LEFT")
     nameText:SetWordWrap(false)
     row.nameText = nameText
 
     local reasonText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     reasonText:SetPoint("BOTTOMLEFT", icon, "BOTTOMRIGHT", 10, 2)
-    reasonText:SetWidth(335)
     reasonText:SetJustifyH("LEFT")
     reasonText:SetWordWrap(false)
     row.reasonText = reasonText
 
     local priceText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     priceText:SetPoint("RIGHT", row, "RIGHT", -186, 0)
-    priceText:SetWidth(86)
+    priceText:SetWidth(80)
     priceText:SetJustifyH("RIGHT")
     row.priceText = priceText
+
+    local rankText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    rankText:SetPoint("RIGHT", priceText, "LEFT", -8, 0)
+    rankText:SetWidth(86)
+    rankText:SetJustifyH("RIGHT")
+    rankText:SetWordWrap(false)
+    row.rankText = rankText
 
     local equipBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
     equipBtn:SetSize(52, 22)
@@ -1316,15 +1321,19 @@ function UI.Refresh()
                 row.selectCheck:Show()
                 row.icon:ClearAllPoints()
                 row.icon:SetPoint("LEFT", row, "LEFT", 32, 0)
-                row.nameText:SetWidth(272)
-                row.reasonText:SetWidth(272)
             else
                 row.selectCheck:Hide()
                 row.icon:ClearAllPoints()
                 row.icon:SetPoint("LEFT", row, "LEFT", 10, 0)
-                row.nameText:SetWidth(294)
-                row.reasonText:SetWidth(294)
             end
+
+            -- Anchor text right edge cleanly to Rank column so Rank/Value/Actions are NEVER clipped
+            row.nameText:ClearAllPoints()
+            row.nameText:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 10, -2)
+            row.nameText:SetPoint("RIGHT", row.rankText, "LEFT", -8, 0)
+            row.reasonText:ClearAllPoints()
+            row.reasonText:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 10, 2)
+            row.reasonText:SetPoint("RIGHT", row.rankText, "LEFT", -8, 0)
 
             local isUpgrade = (not entry.isUnusable) and entry.eval and entry.eval.status == "upgrade"
             local isSidegrade = (not entry.isUnusable) and entry.eval and entry.eval.status == "sidegrade"
@@ -1360,20 +1369,7 @@ function UI.Refresh()
 
             local displayName = entry.link or entry.name
             if entry.isEquippable and entry.ilvl and entry.ilvl > 0 then
-                displayName = displayName .. string.format(" |cff8e98a8(%d)|r", entry.ilvl)
-            end
-            if entry.eval and entry.eval.itemRank then
-                local r = entry.eval.itemRank
-                local br = entry.eval.baseRank
-                local tot = entry.eval.slotTotal
-                if br and br ~= r then
-                    local rankColor = (r < br) and "|cff33ff66" or "|cffffd100"
-                    displayName = displayName .. string.format(" %s[Rank #%d vs #%d]|r", rankColor, r, br)
-                elseif tot then
-                    displayName = displayName .. string.format(" |cffffd100[Rank #%d/%d]|r", r, tot)
-                else
-                    displayName = displayName .. string.format(" |cffffd100[Rank #%d]|r", r)
-                end
+                displayName = displayName .. string.format(" |cff8e98a8(ilvl %d)|r", entry.ilvl)
             end
             if entry.isUnusable then
                 displayName = displayName .. " |cffff4040[Can't Use]|r"
@@ -1388,6 +1384,23 @@ function UI.Refresh()
                 displayName = displayName .. " |cffffd100[Sidegrade]|r"
             end
             row.nameText:SetText(displayName)
+
+            -- Dedicated RANK column (never clipped by long item names)
+            if entry.eval and entry.eval.itemRank then
+                local r = entry.eval.itemRank
+                local br = entry.eval.baseRank
+                local tot = entry.eval.slotTotal
+                if br and br ~= r then
+                    local rankColor = (r < br) and "|cff33ff66" or "|cffffd100"
+                    row.rankText:SetText(string.format("%s#%d vs #%d|r", rankColor, r, br))
+                elseif tot then
+                    row.rankText:SetText(string.format("|cffffd100#%d / %d|r", r, tot))
+                else
+                    row.rankText:SetText(string.format("|cffffd100#%d|r", r))
+                end
+            else
+                row.rankText:SetText("")
+            end
 
             local unusablePrefix = ""
             if entry.isUnusable then
@@ -2514,6 +2527,10 @@ function UI.Init()
     local colItem = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     colItem:SetPoint("LEFT", colHeader, "LEFT", 12, 0)
     colItem:SetText("ITEM & DETAILS")
+
+    local colRank = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    colRank:SetPoint("RIGHT", colHeader, "RIGHT", -296, 0)
+    colRank:SetText("RANK")
 
     local colVal = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     colVal:SetPoint("RIGHT", colHeader, "RIGHT", -208, 0)
