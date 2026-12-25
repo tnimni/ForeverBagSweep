@@ -589,6 +589,35 @@ local function detectSpecFromCTraits(classFile, lowerClass)
     return nil, 0
 end
 
+local function buildSpecKey(classFile, specName)
+    if not classFile or not specName then
+        return nil
+    end
+    local norm = string.upper(specName):gsub("[^%w]+", "_"):gsub("^_+", ""):gsub("_+$", "")
+    if classFile == "DRUID" and (norm == "FERAL" or norm == "FERAL_COMBAT") then
+        norm = "FERAL_DPS"
+    elseif classFile == "DRUID" and norm == "GUARDIAN" then
+        norm = "FERAL_TANK"
+    elseif classFile == "DEATHKNIGHT" and norm == "BLOOD_TANK" then
+        norm = "BLOOD"
+    end
+    return classFile .. "_" .. norm
+end
+
+local function extractItemID(itemLink)
+    if type(itemLink) == "number" then
+        return itemLink
+    end
+    if type(itemLink) == "string" then
+        local id = itemLink:match("item:(%d+)")
+        if id then
+            return tonumber(id)
+        end
+        return tonumber(itemLink)
+    end
+    return nil
+end
+
 -- Detect player's class and active talent spec (supports manual override, C_Traits, Classic GetTalentTabInfo, and Modern GetSpecialization)
 function Evaluator.GetPlayerSpecProfile()
     local classDisplay, classFile = "Adventurer", "WARRIOR"
@@ -612,6 +641,7 @@ function Evaluator.GetPlayerSpecProfile()
                     classDisplay = classDisplay,
                     classFile = classFile,
                     specName = c.name,
+                    specKey = buildSpecKey(classFile, c.name),
                     isManual = true,
                     label = c.name .. " " .. classDisplay,
                     priority = p.priority,
@@ -711,6 +741,7 @@ function Evaluator.GetPlayerSpecProfile()
         classDisplay = classDisplay,
         classFile = classFile,
         specName = detectedSpec,
+        specKey = buildSpecKey(classFile, detectedSpec),
         isManual = false,
         label = label,
         priority = profile.priority,
@@ -958,8 +989,20 @@ local function getCombinedItemStats(itemLink, fallbackIlvl, bagID, slot, invSlot
     return merged, equipData.specialEffects
 end
 
-function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl, bagID, slot, invSlot)
+function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl, bagID, slot, invSlot, specKey, equipLoc)
     local stats, specialEffects = getCombinedItemStats(itemLink, fallbackIlvl, bagID, slot, invSlot)
+
+    -- Prefer pre-computed WoW Forever ItemRankingsDB score when available (includes full Equip/Use/Proc & school SP analysis)
+    local dbRank = nil
+    local itemID = extractItemID(itemLink)
+    if ns.ItemRankingsDB and ns.ItemRankingsDB.GetItemRank and specKey and itemID then
+        dbRank = ns.ItemRankingsDB.GetItemRank(specKey, itemID, equipLoc)
+    end
+
+    if dbRank and dbRank.score then
+        return dbRank.score, stats, true, specialEffects, dbRank
+    end
+
     local score = 0
     local hasWeightedStat = false
 
@@ -976,7 +1019,7 @@ function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl, bagID, slot, invSl
         score = fallbackIlvl * 0.25
     end
 
-    return score, stats, hasWeightedStat, specialEffects
+    return score, stats, hasWeightedStat, specialEffects, nil
 end
 
 local function formatStatDiffSummary(itemStats, baseStats, weights, wantPositive)
@@ -1096,8 +1139,9 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
     end
 
     local weights = specProfile.weights
-    local itemScore, itemStats, itemHasStats, itemSpecialEffects =
-        Evaluator.ScoreItem(entry.link, weights, entry.ilvl, entry.bag, entry.slot, nil)
+    local specKey = specProfile.specKey
+    local itemScore, itemStats, itemHasStats, itemSpecialEffects, itemDBRank =
+        Evaluator.ScoreItem(entry.link, weights, entry.ilvl, entry.bag, entry.slot, nil, specKey, entry.equipLoc)
 
     -- 1. Find equipped comparison baseline (for 2-slot items like rings/trinkets, compare against the weaker equipped slot)
     local equippedBaseline = nil
@@ -1108,7 +1152,9 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
             hasEmptySlot = true
         else
             local eqIlvl = Compat.GetDetailedItemLevelInfo(eqLink) or 0
-            local eqScore, eqStats, eqHasStats = Evaluator.ScoreItem(eqLink, weights, eqIlvl, nil, nil, invSlot)
+            local _, _, _, _, _, _, _, _, eqLoc = Compat.GetItemInfo(eqLink)
+            local eqScore, eqStats, eqHasStats, _, eqDBRank =
+                Evaluator.ScoreItem(eqLink, weights, eqIlvl, nil, nil, invSlot, specKey, eqLoc or entry.equipLoc)
             if (not equippedBaseline) or eqScore < equippedBaseline.score then
                 equippedBaseline = {
                     link = eqLink,
@@ -1116,6 +1162,7 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
                     stats = eqStats,
                     hasStats = eqHasStats,
                     ilvl = eqIlvl,
+                    dbRank = eqDBRank,
                     source = "equipped",
                 }
             end
@@ -1129,7 +1176,9 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
             local setEntries = setSlotIndex[invSlot]
             if setEntries then
                 for _, se in ipairs(setEntries) do
-                    local sScore, sStats, sHasStats = Evaluator.ScoreItem(se.link, weights, se.ilvl)
+                    local _, _, _, _, _, _, _, _, seLoc = Compat.GetItemInfo(se.link)
+                    local sScore, sStats, sHasStats, _, sDBRank =
+                        Evaluator.ScoreItem(se.link, weights, se.ilvl, nil, nil, nil, specKey, seLoc or entry.equipLoc)
                     if (not bestSetBaseline) or sScore > bestSetBaseline.score then
                         bestSetBaseline = {
                             link = se.link,
@@ -1137,6 +1186,7 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
                             stats = sStats,
                             hasStats = sHasStats,
                             ilvl = se.ilvl,
+                            dbRank = sDBRank,
                             setName = se.setName,
                             source = "set '" .. se.setName .. "'",
                         }
@@ -1212,13 +1262,27 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
     local statSummary = #topStats > 0 and table.concat(topStats, ", ") or
         ((not itemHasStats) and "no priority stats for spec" or string.format("ilvl %d vs %d", entry.ilvl or 0, baseline.ilvl or 0))
 
+    -- Append non-regular DB effect explanation when relevant (e.g. "+Proc: +200 Str (12s)" or "vs +6 Swords")
+    local itemEff = itemDBRank and itemDBRank.effectNote
+    local baseEff = baseline.dbRank and baseline.dbRank.effectNote
+    if status == "upgrade" and itemEff and itemEff ~= baseEff then
+        statSummary = statSummary .. " | +" .. itemEff
+    elseif status == "downgrade" and baseEff and baseEff ~= itemEff then
+        statSummary = statSummary .. " | loses " .. baseEff
+    end
+
+    local rankPrefix = ""
+    if itemDBRank and itemDBRank.rank then
+        rankPrefix = string.format("#%d ", itemDBRank.rank)
+    end
+
     local shortReason
     if status == "upgrade" then
-        shortReason = string.format("Better than %s (+%d%%): %s", targetLabel, pctDiff, statSummary)
+        shortReason = string.format("%sBetter than %s (+%d%%): %s", rankPrefix, targetLabel, pctDiff, statSummary)
     elseif status == "downgrade" then
-        shortReason = string.format("Worse than %s (%d%%): %s", targetLabel, pctDiff, statSummary)
+        shortReason = string.format("%sWorse than %s (%d%%): %s", rankPrefix, targetLabel, pctDiff, statSummary)
     else
-        shortReason = string.format("Similar to %s (%+d%%): %s", targetLabel, pctDiff, statSummary)
+        shortReason = string.format("%sSimilar to %s (%+d%%): %s", rankPrefix, targetLabel, pctDiff, statSummary)
     end
 
     -- Build rich tooltip breakdown lines
@@ -1226,6 +1290,15 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
         string.format("|cff00ccffForeverBagSweep (%s)|r", specProfile.label),
         string.format("|cffaaaaaaPriority: %s|r", specProfile.priority),
     }
+
+    if itemDBRank and itemDBRank.rank then
+        local totalStr = itemDBRank.slotTotal and (" / " .. itemDBRank.slotTotal) or ""
+        local slotStr = itemDBRank.slotName and (" " .. itemDBRank.slotName) or ""
+        table.insert(tooltipLines, string.format(
+            "|cffffd100Forever DB Rank: #%d%s%s (Score %.1f)|r",
+            itemDBRank.rank, totalStr, slotStr, itemDBRank.score or itemScore
+        ))
+    end
 
     if status == "upgrade" then
         table.insert(tooltipLines, string.format("|cff33ff66Upgrade (+%d%% vs %s)|r — %s", pctDiff, targetLabel, statSummary))
@@ -1238,15 +1311,24 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
     if equippedBaseline and equippedBaseline.link then
         local eqDiffPct = equippedBaseline.score > 0
             and math.floor((((itemScore - equippedBaseline.score) / equippedBaseline.score) * 100) + 0.5) or 0
-        table.insert(tooltipLines, string.format("vs Equipped %s: %+d%%", equippedBaseline.link, eqDiffPct))
+        local eqRankStr = (equippedBaseline.dbRank and equippedBaseline.dbRank.rank)
+            and string.format(" (#%d)", equippedBaseline.dbRank.rank) or ""
+        table.insert(tooltipLines, string.format("vs Equipped %s%s: %+d%%", equippedBaseline.link, eqRankStr, eqDiffPct))
     end
     if bestSetBaseline and bestSetBaseline.link and (not equippedBaseline or bestSetBaseline.link ~= equippedBaseline.link) then
         local setDiffPct = bestSetBaseline.score > 0
             and math.floor((((itemScore - bestSetBaseline.score) / bestSetBaseline.score) * 100) + 0.5) or 0
-        table.insert(tooltipLines, string.format("vs Set '%s' %s: %+d%%", bestSetBaseline.setName, bestSetBaseline.link, setDiffPct))
+        local setRankStr = (bestSetBaseline.dbRank and bestSetBaseline.dbRank.rank)
+            and string.format(" (#%d)", bestSetBaseline.dbRank.rank) or ""
+        table.insert(tooltipLines, string.format("vs Set '%s' %s%s: %+d%%", bestSetBaseline.setName, bestSetBaseline.link, setRankStr, setDiffPct))
     end
-    if itemSpecialEffects and #itemSpecialEffects > 0 then
+    if itemEff then
+        table.insert(tooltipLines, "|cff33ff66Item Effect: " .. itemEff .. "|r")
+    elseif itemSpecialEffects and #itemSpecialEffects > 0 then
         table.insert(tooltipLines, "|cff33ff66Includes Equip/Use effect in score|r")
+    end
+    if baseEff and baseEff ~= itemEff then
+        table.insert(tooltipLines, "|cffaaaaaaCurrent Effect: " .. baseEff .. "|r")
     end
 
     return {
@@ -1352,7 +1434,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
             local name, _, quality, baseIlvl, _, _, _, _, equipLoc, iconTex = Compat.GetItemInfo(eqLink)
             if name and equipLoc then
                 local ilvl = Compat.GetDetailedItemLevelInfo(eqLink) or baseIlvl or 0
-                local score, stats = Evaluator.ScoreItem(eqLink, weights, ilvl, nil, nil, invSlot)
+                local score, stats = Evaluator.ScoreItem(eqLink, weights, ilvl, nil, nil, invSlot, specProfile.specKey, equipLoc)
                 local cand = {
                     uid = "eq:" .. invSlot,
                     source = "equipped",
@@ -1389,7 +1471,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
                         local ilvl = Compat.GetDetailedItemLevelInfo(itemLink or info.itemID) or baseIlvl or 0
                         local isBound = Compat.IsBound(bagID, slot, info)
                         local isBoE = (bindType == 2) and (not isBound)
-                        local score, stats = Evaluator.ScoreItem(itemLink or info.itemID, weights, ilvl, bagID, slot, nil)
+                        local score, stats = Evaluator.ScoreItem(itemLink or info.itemID, weights, ilvl, bagID, slot, nil, specProfile.specKey, equipLoc)
                         local cand = {
                             uid = "bag:" .. bagID .. ":" .. slot,
                             source = "bag",

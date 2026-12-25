@@ -1,0 +1,4 @@
+{
+  "_comment": "Add new or custom WoW Forever items here and re-run `python3 tools/build_rankings.py` to merge and re-rank all specs automatically.",
+  "items": []
+}

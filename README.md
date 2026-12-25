@@ -17,6 +17,7 @@ A World of Warcraft: Forever (`1.60.1` / Interface `16001`) addon that scans you
 - **Suggest Set Tab (Automatic Set Builder)**: For whichever spec is selected (auto-detected or manually picked from the Spec dropdown — e.g., *Feral Tank*, *Feral DPS*, *Restoration*, *Balance*), automatically evaluates all your equipped gear and usable bag gear across all 17 slots (including optimal 2H vs Main-Hand + Off-Hand/Shield and distinct ring/trinket pairs). Shows every recommended bag swap with `+X%` gain and stat reasons, with one-click **Equip Swaps** and **Equip & Save** (creates/updates an Equipment Manager set `FBS: <Spec>`).
 - **Gear Sets Tab (Protected)**: Automatically detects every piece of equipment belonging to any saved Equipment Manager set, shows which set(s) it belongs to, and **never** suggests or sells it.
 - **Character View Slot Equip Options & Stat Priority**: When viewing your Character sheet (`C`), every slot with equippable gear in your bags displays a corner count badge (green with `+` if an upgrade for your class/talent spec is available). Hovering a slot opens a flyout listing all usable bag options sorted by upgrade score — click any item to equip it directly into that slot. A **Spec & Stat Priority bar** underneath the Character sheet shows your current spec and stat weights and lets you switch specs (e.g., *Auto*, *Feral DPS*, *Feral Tank*, *Balance*, *Restoration*) with one click (toggleable via **Char Slots** checkbox or `/fbs charslots`).
+- **Full WoW Forever Gear Ranking Database (11,588 Items × 28 Specs)**: Pre-ranks every equippable item in World of Warcraft: Forever (`1.60.1`) per class, spec, and slot — factoring in base stats, school-specific spell power, weapon skill, `Equip:` bonuses, `Chance on hit:` procs (extra attacks, stat procs, damage/bleeds, debuffs), and `Use:` trinket effects. Shows each item's exact **WoW Forever Slot Rank** (e.g., `#18 / 434 Chest`), score delta, and effect explanation against both equipped gear and Equipment Manager sets, with seamless live-tooltip fallback for brand-new items.
 - **Class & Talent Spec Upgrade Evaluation (with Equip Effects)**: Automatically detects your class and active talent spec (with a manual per-character **Spec** dropdown in both the main window and Character sheet, plus `/fbs spec <name|auto>`), weights both base stats **and green `Equip:` / `Use:` / `Chance on hit:` tooltip effects** (Spell Power, Healing Power, Feral/Ranged/Melee AP, Hit %, Crit %, Haste %, MP5, Defense, Dodge/Parry/Block, Weapon Skill, and special procs/on-use effects), compares each bag item against both your **currently equipped gear** and **Equipment Manager sets**, and displays **`[Upgrade +X%]`** / **`[Sidegrade]`** badges, top stat gain/loss reasons in the list, and a full stat-priority breakdown on hover. **Sell All Tab** automatically skips detected upgrades for safety.
 - **Unusable Item Highlighting**: Items your character cannot equip or use (wrong armor/weapon proficiency, class/race restriction, level, profession, reputation, or already known) are highlighted with a red-tinted icon, subtle red row shading, a **`[Can't Use]`** badge, and the exact unmet requirement.
 - **Open Anytime**: Click the draggable **Minimap button** (Left-Click to open/close, Right-Click for a chat scan), bind a key under **Options → Keybindings → AddOns → ForeverBagSweep**, or type `/fbs`.
@@ -58,6 +59,18 @@ cd ForeverBagSweep
 git clone https://github.com/tnimni/ForeverBagSweep.git
 Copy-Item -Recurse -Force .\ForeverBagSweep\ForeverBagSweep "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ForeverBagSweep"
 ```
+
+### Updating Rankings & Aggregating Future Items
+
+To rebuild `ForeverBagSweep/ItemRankingsDB.lua` after a new WoW Forever patch or to add custom items:
+
+1. Refresh `data/wow-forever-db/wow_forever.db` (optional) and/or add custom items or overrides to `tools/custom_items.json`.
+2. Run:
+   ```bash
+   python3 tools/build_rankings.py
+   ./install.sh
+   ```
+3. You can also register additional items dynamically at runtime via `ns.ItemRankingsDB.RegisterItem(specKey, itemID, score, rank, effectNote)`.
 
 ### Updating
 
