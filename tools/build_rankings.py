@@ -657,15 +657,16 @@ def main():
         f.write("DB.specs = {}\n")
         f.write("DB.loaders = {}\n\n")
 
-        # Non-regular effect summaries (wrapped in chunks of 500 to keep Lua 5.1 constant table tiny)
+        # Non-regular effect summaries (chunked into named local functions — avoids Lua 5.1 ambiguous '(' syntax)
         f.write("DB.effects = {}\n")
         eff_items = [(iid, eff_str) for iid, (eff_str, _) in sorted(item_meta_lua.items()) if eff_str]
-        for start in range(0, len(eff_items), 400):
+        for chunk_idx, start in enumerate(range(0, len(eff_items), 400), start=1):
             chunk = eff_items[start:start + 400]
-            f.write("(function(t)\n")
+            f.write(f"local function loadEffects{chunk_idx}(t)\n")
             for iid, eff_str in chunk:
                 f.write(f't[{iid}]="{lua_escape(eff_str)}"\n')
-            f.write("end)(DB.effects)\n")
+            f.write("end\n")
+            f.write(f"loadEffects{chunk_idx}(DB.effects)\n")
         f.write("\n")
 
         # Slot totals per spec
@@ -777,8 +778,8 @@ end
             cf.write("local _, ns = ...\n")
             cf.write("if not ns.ItemRankingsDB then return end\n")
             cf.write(f'ns.ItemRankingsDB.loaders["{class_file}"] = function(specs)\n')
-            for spec_key in sorted(specs_by_class[class_file]):
-                cf.write(f'specs["{spec_key}"] = (function()\nreturn {{\n')
+            for idx_s, spec_key in enumerate(sorted(specs_by_class[class_file]), start=1):
+                cf.write(f"local function loadSpec{idx_s}()\nreturn {{\n")
                 row_chunks = []
                 for iid, packed in sorted(spec_rankings[spec_key].items()):
                     row_chunks.append(f"[{iid}]={packed}")
@@ -787,7 +788,8 @@ end
                         row_chunks = []
                 if row_chunks:
                     cf.write(",".join(row_chunks) + ",\n")
-                cf.write("}\nend)()\n")
+                cf.write("}\nend\n")
+                cf.write(f'specs["{spec_key}"] = loadSpec{idx_s}()\n')
             cf.write("end\n")
         total_class_kb += os.path.getsize(class_path) / 1024.0
 

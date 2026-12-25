@@ -6,13 +6,13 @@ local DB = {}
 ns.ItemRankingsDB = DB
 
 DB.build = "1.60.1"
-DB.generated = "2026-12-25T13:12:00Z"
+DB.generated = "2026-12-25T13:16:30Z"
 DB.totalItems = 11588
 DB.specs = {}
 DB.loaders = {}
 
 DB.effects = {}
-(function(t)
+local function loadEffects1(t)
 t[647]="Proc: +200 Strength (12s)"
 t[744]="Use: 75 dmg"
 t[754]="Proc: ~30 dmg"
@@ -413,8 +413,9 @@ t[13369]="+29 Fire SP"
 t[13375]="Equip: Deals 22 Physical damage every time you block."
 t[13382]="Use: Summons a Scarlet Cannon that fires at targ..."
 t[13387]="+18 HP5"
-end)(DB.effects)
-(function(t)
+end
+loadEffects1(DB.effects)
+local function loadEffects2(t)
 t[13393]="Proc: +53 Strength (20s)"
 t[13396]="+14 Shadow SP"
 t[13399]="Proc: ~98 dmg"
@@ -815,8 +816,9 @@ t[20336]="+21 Frost SP"
 t[20338]="+29 Frost SP"
 t[20339]="+21 Frost SP"
 t[20340]="+29 Frost SP"
-end)(DB.effects)
-(function(t)
+end
+loadEffects2(DB.effects)
+local function loadEffects3(t)
 t[20341]="+39 Frost SP"
 t[20342]="+29 Frost SP"
 t[20343]="+39 Frost SP"
@@ -1217,8 +1219,9 @@ t[272715]="Equip: Increases the damage done by your Multi-Shot..."
 t[272717]="Equip: Hamstring Rage cost reduced by $/10;s1."
 t[272719]="Equip: Increases the duration of your Repentance by..."
 t[272749]="Equip: Increases the damage absorbed by your Mana Sh..."
-end)(DB.effects)
-(function(t)
+end
+loadEffects3(DB.effects)
+local function loadEffects4(t)
 t[272755]="Equip: Increases the duration of your Sprint ability..."
 t[272757]="Equip: Increases your effective stealth detection le..."
 t[272772]="Equip: Increases the damage done by your Multi-Shot..."
@@ -1309,7 +1312,8 @@ t[289294]="Proc: ~300 dmg"
 t[289295]="Proc: ~378 dmg; Equip: Deals 7 Fire damage to anyone who strikes you..."
 t[289296]="Use: Calls forth Anathema.; Equip: Increases the critical effect chance of your..."
 t[289297]="+40 Shadow SP; Use: Calls forth Benediction."
-end)(DB.effects)
+end
+loadEffects4(DB.effects)
 
 DB.slotTotals = {
 ["DRUID_BALANCE"]={["Back"]=548,["Chest"]=677,["Feet"]=545,["Finger"]=431,["Hands"]=502,["Head"]=403,["Held In Off-hand"]=251,["Legs"]=511,["Main Hand"]=213,["Neck"]=234,["Off Hand"]=22,["One-Hand"]=304,["Ranged"]=4,["Relic"]=25,["Shield"]=2,["Shoulder"]=352,["Trinket"]=217,["Two-Hand"]=440,["Waist"]=505,["Wrist"]=408},
