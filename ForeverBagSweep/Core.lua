@@ -198,6 +198,7 @@ local function printHelp()
     ns.Print("  /fbs minimap — Show or hide the minimap button")
     ns.Print("  /fbs charslots — Toggle Character View slot equip options")
     ns.Print("  /fbs spec <name|auto> — Manually set your spec (or 'auto' for talents)")
+    ns.Print("  /fbs db [itemLink or ID] — Check ItemRankingsDB status or look up an item's rank")
     ns.Print("  /fbs keep <itemLink or ID> — Protect an item from being suggested to sell")
     ns.Print("  /fbs unkeep <itemLink or ID> — Remove an item from Keep list")
     ns.Print("  /fbs junk <itemLink or ID> — Mark an item as unneeded/junk")
@@ -330,6 +331,35 @@ local function handleSlashCommand(msg)
         if ns.CharacterSlots then
             ns.CharacterSlots.Refresh()
         end
+    elseif cmd == "db" then
+        if not ns.ItemRankingsDB then
+            ns.Print("|cffff5555ItemRankingsDB is NOT loaded!|r Fully restart WoW Forever (not just /reload) so new TOC files load.")
+            return
+        end
+        local profile = ns.Evaluator and ns.Evaluator.GetPlayerSpecProfile()
+        local specKey = profile and profile.specKey or "NONE"
+        local specTable = ns.ItemRankingsDB.specs and ns.ItemRankingsDB.specs[specKey]
+        local count = 0
+        if specTable then
+            for _ in pairs(specTable) do count = count + 1 end
+        end
+        ns.Print(string.format(
+            "ItemRankingsDB build %s — %d total items | Active spec: |cff00ccff%s|r (%d ranked items loaded)",
+            tostring(ns.ItemRankingsDB.build),
+            ns.ItemRankingsDB.totalItems or 0,
+            specKey,
+            count
+        ))
+        local lookupID = parseItemID(rest)
+        if lookupID then
+            local info = ns.ItemRankingsDB.GetItemRank(specKey, lookupID)
+            if info then
+                ns.Print(string.format("  Item %d -> Rank #%d (Score %.1f)%s",
+                    lookupID, info.rank, info.score, info.effectNote and (" | " .. info.effectNote) or ""))
+            else
+                ns.Print("  Item " .. lookupID .. " is not ranked for " .. specKey .. ".")
+            end
+        end
     elseif cmd == "keep" then
         local itemID = parseItemID(rest)
         if not itemID then
@@ -426,7 +456,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         if ns.CharacterSlots then
             ns.CharacterSlots.Init()
         end
-        ns.Print("Loaded for WoW Forever. Click the minimap icon or type |cffffd100/fbs|r to open anytime.")
+        local dbStatus = ""
+        if ns.ItemRankingsDB then
+            local profile = ns.Evaluator and ns.Evaluator.GetPlayerSpecProfile()
+            local specKey = profile and profile.specKey or ""
+            local specLoaded = (ns.ItemRankingsDB.specs and ns.ItemRankingsDB.specs[specKey]) and "active" or "fallback"
+            dbStatus = string.format(" |cff4ce666(Rankings DB: %d items, %s)|r", ns.ItemRankingsDB.totalItems or 0, specLoaded)
+        end
+        ns.Print("Loaded for WoW Forever" .. dbStatus .. ". Click the minimap icon or type |cffffd100/fbs|r to open.")
     elseif event == "PLAYER_ENTERING_WORLD" then
         recordCurrentCharacter()
         UI.InitMinimapButton()

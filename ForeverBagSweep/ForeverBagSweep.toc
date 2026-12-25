@@ -3,11 +3,20 @@
 ## Title: ForeverBagSweep
 ## Notes: Scans bags for sellable equipment, unneeded items, and BoE items to mail while protecting Equipment Manager sets.
 ## Author: Tsachi
-## Version: 2.4.0
+## Version: 2.4.1
 ## SavedVariables: ForeverBagSweepDB
 
 Compat.lua
 ItemRankingsDB.lua
+Rankings\DRUID.lua
+Rankings\HUNTER.lua
+Rankings\MAGE.lua
+Rankings\PALADIN.lua
+Rankings\PRIEST.lua
+Rankings\ROGUE.lua
+Rankings\SHAMAN.lua
+Rankings\WARLOCK.lua
+Rankings\WARRIOR.lua
 Evaluator.lua
 Scanner.lua
 CharacterSlots.lua
