@@ -459,6 +459,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         if ns.CharacterSlots then
             ns.CharacterSlots.Init()
         end
+        if ns.Evaluator and ns.Evaluator.InitTooltipHooks then
+            ns.Evaluator.InitTooltipHooks()
+        end
         local dbStatus = ""
         if ns.ItemRankingsDB then
             if ns.ItemRankingsDB and ns.ItemRankingsDB.EnsureClassLoaded then
@@ -475,6 +478,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         UI.InitMinimapButton()
         if ns.CharacterSlots then
             ns.CharacterSlots.Init()
+        end
+        if ns.Evaluator and ns.Evaluator.InitTooltipHooks then
+            ns.Evaluator.InitTooltipHooks()
         end
     elseif event == "MERCHANT_SHOW" then
         ns.isAtMerchant = true

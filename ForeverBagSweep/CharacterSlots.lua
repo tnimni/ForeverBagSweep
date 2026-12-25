@@ -62,7 +62,7 @@ local charSpecBar = nil
 local activeHoverSlot = nil
 local hideTimerToken = 0
 
-local FLYOUT_WIDTH = 390
+local FLYOUT_WIDTH = 430
 local FLYOUT_ROW_HEIGHT = 36
 local MAX_VISIBLE_ROWS = 10
 
@@ -255,7 +255,7 @@ local function createFlyoutRow(parent, index)
 
     local rankText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     rankText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -3)
-    rankText:SetWidth(108)
+    rankText:SetWidth(136)
     rankText:SetJustifyH("RIGHT")
     rankText:SetWordWrap(false)
     row.rankText = rankText
@@ -278,11 +278,13 @@ local function createFlyoutRow(parent, index)
         cancelPendingHide()
         if self.entry and GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            ns.suppressGlobalTooltipRank = true
             if GameTooltip.SetBagItem then
                 GameTooltip:SetBagItem(self.entry.bag, self.entry.slot)
             elseif self.entry.link then
                 GameTooltip:SetHyperlink(self.entry.link)
             end
+            ns.suppressGlobalTooltipRank = false
             if self.entry.eval and self.entry.eval.tooltipLines then
                 GameTooltip:AddLine(" ")
                 for _, line in ipairs(self.entry.eval.tooltipLines) do
@@ -355,10 +357,23 @@ local function showFlyoutForSlot(slotDef, slotBtn)
 
     local f = ensureFlyoutFrame()
     local specProfile = Evaluator and Evaluator.GetPlayerSpecProfile() or nil
+    local eqRankTag = ""
+    if specProfile and specProfile.specKey and ns.ItemRankingsDB and ns.ItemRankingsDB.GetItemRank and GetInventoryItemLink then
+        local eqLink = GetInventoryItemLink("player", slotDef.id)
+        if eqLink then
+            local eqID = tonumber(eqLink:match("item:(%d+)"))
+            local _, _, _, _, _, _, _, _, eqLoc = Compat.GetItemInfo(eqLink)
+            local eqRank = eqID and ns.ItemRankingsDB.GetItemRank(specProfile.specKey, eqID, eqLoc)
+            if eqRank and eqRank.rank then
+                eqRankTag = string.format(" — Equipped |cffffd100[#%d]|r", eqRank.rank)
+            end
+        end
+    end
     if specProfile then
         f.header:SetText(string.format(
-            "|cff00ccff%s|r — %d option(s)  |cffaaaaaa(%s)|r",
+            "|cff00ccff%s|r%s — %d in bags |cffaaaaaa(%s)|r",
             slotDef.label,
+            eqRankTag,
             #options,
             specProfile.label
         ))
@@ -402,7 +417,11 @@ local function showFlyoutForSlot(slotDef, slotBtn)
             local r = entry.eval.itemRank
             local br = entry.eval.baseRank
             local rc = (br and r < br) and "|cff33ff66" or "|cffffd100"
-            table.insert(rankParts, string.format("%s[#%d]|r", rc, r))
+            if br and br ~= r then
+                table.insert(rankParts, string.format("%s[#%d vs #%d]|r", rc, r, br))
+            else
+                table.insert(rankParts, string.format("%s[#%d]|r", rc, r))
+            end
         end
         if isUpgrade then
             local pct = entry.eval.pctDiff or 0

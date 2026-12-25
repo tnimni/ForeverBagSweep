@@ -989,6 +989,7 @@ local function createRow(parent, index)
     row:SetScript("OnEnter", function(self)
         if self.entry and GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            ns.suppressGlobalTooltipRank = true
             if self.entry.bag ~= nil and self.entry.slot ~= nil and GameTooltip.SetBagItem then
                 GameTooltip:SetBagItem(self.entry.bag, self.entry.slot)
             elseif self.entry.invSlot and GameTooltip.SetInventoryItem then
@@ -996,6 +997,7 @@ local function createRow(parent, index)
             elseif self.entry.link then
                 GameTooltip:SetHyperlink(self.entry.link)
             end
+            ns.suppressGlobalTooltipRank = false
             if self.entry.eval and self.entry.eval.tooltipLines then
                 GameTooltip:AddLine(" ")
                 for _, line in ipairs(self.entry.eval.tooltipLines) do

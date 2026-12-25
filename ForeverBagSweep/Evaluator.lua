@@ -1208,7 +1208,7 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
             local totalStr = itemDBRank.slotTotal and (" / " .. itemDBRank.slotTotal) or ""
             local slotStr = itemDBRank.slotName and (" " .. itemDBRank.slotName) or ""
             table.insert(emptyLines, string.format(
-                "|cffffd100Forever DB Rank: #%d%s%s (Score %.1f)|r",
+                "|cffffd100Forever DB Rank: [#%d%s]%s (Score %.1f)|r",
                 itemDBRank.rank, totalStr, slotStr, itemDBRank.score or itemScore
             ))
         end
@@ -1302,7 +1302,7 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
         local totalStr = itemDBRank.slotTotal and (" / " .. itemDBRank.slotTotal) or ""
         local slotStr = itemDBRank.slotName and (" " .. itemDBRank.slotName) or ""
         table.insert(tooltipLines, string.format(
-            "|cffffd100Forever DB Rank: #%d%s%s (Score %.1f)|r",
+            "|cffffd100Forever DB Rank: [#%d%s]%s (Score %.1f)|r",
             itemDBRank.rank, totalStr, slotStr, itemDBRank.score or itemScore
         ))
     end
@@ -1319,14 +1319,14 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
         local eqDiffPct = equippedBaseline.score > 0
             and math.floor((((itemScore - equippedBaseline.score) / equippedBaseline.score) * 100) + 0.5) or 0
         local eqRankStr = (equippedBaseline.dbRank and equippedBaseline.dbRank.rank)
-            and string.format(" (#%d)", equippedBaseline.dbRank.rank) or ""
+            and string.format(" [#%d]", equippedBaseline.dbRank.rank) or ""
         table.insert(tooltipLines, string.format("vs Equipped %s%s: %+d%%", equippedBaseline.link, eqRankStr, eqDiffPct))
     end
     if bestSetBaseline and bestSetBaseline.link and (not equippedBaseline or bestSetBaseline.link ~= equippedBaseline.link) then
         local setDiffPct = bestSetBaseline.score > 0
             and math.floor((((itemScore - bestSetBaseline.score) / bestSetBaseline.score) * 100) + 0.5) or 0
         local setRankStr = (bestSetBaseline.dbRank and bestSetBaseline.dbRank.rank)
-            and string.format(" (#%d)", bestSetBaseline.dbRank.rank) or ""
+            and string.format(" [#%d]", bestSetBaseline.dbRank.rank) or ""
         table.insert(tooltipLines, string.format("vs Set '%s' %s%s: %+d%%", bestSetBaseline.setName, bestSetBaseline.link, setRankStr, setDiffPct))
     end
     if itemEff then
@@ -1663,7 +1663,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
             }
             if chosen.dbRank and chosen.dbRank.rank then
                 local tot = chosen.dbRank.slotTotal and (" / " .. chosen.dbRank.slotTotal) or ""
-                table.insert(tooltipLines, string.format("|cffffd100Forever DB Rank: #%d%s (Score %.1f)|r",
+                table.insert(tooltipLines, string.format("|cffffd100Forever DB Rank: [#%d%s] (Score %.1f)|r",
                     chosen.dbRank.rank, tot, chosen.dbRank.score or chosen.score))
             end
             if isSwap then
@@ -1722,4 +1722,143 @@ function Evaluator.BuildSuggestedSet(specProfile)
         swapCount = swapCount,
         totalPctGain = totalPctGain,
     }
+end
+
+-- Global GameTooltip rank injection so equipped gear, bag items, loot, vendor,
+-- and Shift-comparison tooltips all display [Forever DB Rank] for easy comparison.
+local tooltipHooksInitialized = false
+
+local function tooltipAlreadyHasRank(tooltip)
+    local name = tooltip and tooltip.GetName and tooltip:GetName()
+    if not name or not tooltip.NumLines then
+        return false
+    end
+    local num = tooltip:NumLines() or 0
+    local startLine = math.max(1, num - 8)
+    for i = startLine, num do
+        local fs = _G[name .. "TextLeft" .. i]
+        local txt = fs and fs:GetText()
+        if txt and txt:find("Forever DB Rank:", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+function Evaluator.AppendTooltipRank(tooltip, itemLinkOrID)
+    if ns.suppressGlobalTooltipRank or not tooltip or not itemLinkOrID then
+        return
+    end
+    if not ns.ItemRankingsDB or not ns.ItemRankingsDB.GetItemRank then
+        return
+    end
+    if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip
+        and tooltip ~= ShoppingTooltip1 and tooltip ~= ShoppingTooltip2 then
+        return
+    end
+    if tooltipAlreadyHasRank(tooltip) then
+        return
+    end
+
+    local itemID = extractItemID(itemLinkOrID)
+    if not itemID then
+        return
+    end
+
+    local _, _, _, _, _, _, _, _, equipLoc = Compat.GetItemInfo(itemLinkOrID)
+    if not equipLoc or not EQUIP_LOC_SLOTS[equipLoc] then
+        return
+    end
+
+    local specProfile = Evaluator.GetPlayerSpecProfile()
+    if not specProfile or not specProfile.specKey then
+        return
+    end
+
+    local dbRank = ns.ItemRankingsDB.GetItemRank(specProfile.specKey, itemID, equipLoc)
+    if not dbRank or not dbRank.rank then
+        return
+    end
+
+    local totalStr = dbRank.slotTotal and (" / " .. dbRank.slotTotal) or ""
+    local slotStr = dbRank.slotName and (" " .. dbRank.slotName) or ""
+    tooltip:AddLine(" ")
+    tooltip:AddLine(string.format("|cff00ccffForeverBagSweep|r |cffaaaaaa(%s)|r", specProfile.label))
+    tooltip:AddLine(string.format(
+        "|cffffd100Forever DB Rank: [#%d%s]%s (Score %.1f)|r",
+        dbRank.rank, totalStr, slotStr, dbRank.score or 0
+    ))
+
+    -- Compare against currently equipped item in the matching slot(s) unless this tooltip IS already an equipped item
+    local isShoppingTip = (tooltip == ShoppingTooltip1 or tooltip == ShoppingTooltip2)
+    local owner = tooltip.GetOwner and tooltip:GetOwner()
+    local ownerName = owner and owner.GetName and owner:GetName() or ""
+    local isCharSlotOwner = ownerName:find("^Character.+Slot$") ~= nil
+
+    if not isShoppingTip and not isCharSlotOwner then
+        local slots = EQUIP_LOC_SLOTS[equipLoc]
+        local weakEqLink, weakEqRank = nil, nil
+        for _, invSlot in ipairs(slots) do
+            local eqLink = GetInventoryItemLink and GetInventoryItemLink("player", invSlot)
+            if eqLink then
+                local eqID = extractItemID(eqLink)
+                if eqID and eqID ~= itemID then
+                    local _, _, _, _, _, _, _, _, eqLoc = Compat.GetItemInfo(eqLink)
+                    local eqRank = ns.ItemRankingsDB.GetItemRank(specProfile.specKey, eqID, eqLoc or equipLoc)
+                    if eqRank and eqRank.score then
+                        if (not weakEqRank) or eqRank.score < weakEqRank.score then
+                            weakEqLink = eqLink
+                            weakEqRank = eqRank
+                        end
+                    end
+                end
+            end
+        end
+        if weakEqLink and weakEqRank and weakEqRank.rank then
+            local diffPct = (weakEqRank.score and weakEqRank.score > 0)
+                and math.floor((((dbRank.score - weakEqRank.score) / weakEqRank.score) * 100) + 0.5) or 0
+            local pctColor = diffPct >= 3 and "|cff33ff66" or (diffPct <= -3 and "|cffff7777" or "|cffffd100")
+            tooltip:AddLine(string.format(
+                "vs Equipped %s [#%d]: %s%+d%%|r",
+                weakEqLink, weakEqRank.rank, pctColor, diffPct
+            ))
+        end
+    end
+
+    if dbRank.effectNote and dbRank.effectNote ~= "" then
+        tooltip:AddLine("|cff33ff66Effect: " .. dbRank.effectNote .. "|r", 0.2, 1, 0.4, true)
+    end
+end
+
+function Evaluator.InitTooltipHooks()
+    if tooltipHooksInitialized then
+        return
+    end
+    tooltipHooksInitialized = true
+
+    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
+        and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+            local itemLink = data and (data.hyperlink or data.id)
+            if not itemLink and tooltip and tooltip.GetItem then
+                local _, link = tooltip:GetItem()
+                itemLink = link
+            end
+            if itemLink then
+                Evaluator.AppendTooltipRank(tooltip, itemLink)
+            end
+        end)
+    else
+        local tips = { GameTooltip, ItemRefTooltip, ShoppingTooltip1, ShoppingTooltip2 }
+        for _, tip in ipairs(tips) do
+            if tip and tip.HookScript then
+                tip:HookScript("OnTooltipSetItem", function(self)
+                    local _, link = self:GetItem()
+                    if link then
+                        Evaluator.AppendTooltipRank(self, link)
+                    end
+                end)
+            end
+        end
+    end
 end
