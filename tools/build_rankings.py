@@ -242,11 +242,13 @@ SPEC_DEFS = [
 def parse_non_regular_effects(item):
     """
     Parse `effects` and `other_stats` into:
-      - bonus_stats: dict of extracted numeric / uptime-weighted stats
+      - bonus_stats: dict of extracted proc/use/special additive stats
+      - equip_stats: dict of standard Equip: stats (merged with DB columns via max() so never double-counted or missed)
       - school_sp: dict of { school: value } (fire, frost, shadow, nature, arcane, holy)
       - tags: concise human-readable effect summary strings (for tooltips & reasons)
     """
     bonus = defaultdict(float)
+    equip_stats = defaultdict(float)
     school_sp = defaultdict(float)
     tags = []
 
@@ -333,17 +335,95 @@ def parse_non_regular_effects(item):
                     tags.append(f"+{int(val)} {school.title()} SP")
                     matched = True
 
-                # Standard Equip stats already in DB columns (don't double-count, just skip fallback)
-                if not matched and re.search(
-                    r"(damage and healing done|healing done by spells|chance to hit|critical strike|restores \d+ mana|increased defense|chance to dodge|chance to parry|chance to block|block value|\+\d+ attack power|ranged attack power)",
-                    cl,
-                ):
+                # Standard Classic Equip: stats (many Classic items store these ONLY in `effects` with NULL DB columns!)
+                # Captured into equip_stats and merged via max(db_col, equip_stats) so we never miss or double-count them.
+                m = re.search(r"damage and healing done by magical spells and effects by up to (\d+)", cl)
+                if m:
+                    equip_stats["spell_power"] = max(equip_stats["spell_power"], float(m.group(1)))
                     matched = True
 
-                # Non-regular / unique Equip effect (e.g. "Equip: Your attacks have a chance to...", stealth, speed, thorns)
+                m = re.search(r"healing done by spells and effects by up to (\d+)", cl)
+                if m:
+                    equip_stats["healing"] = max(equip_stats["healing"], float(m.group(1)))
+                    matched = True
+
+                m = re.search(r"\+(\d+)\s+ranged attack power", cl) or re.search(r"ranged attack power by (\d+)", cl)
+                if m:
+                    equip_stats["ranged_attack_power"] = max(equip_stats["ranged_attack_power"], float(m.group(1)))
+                    matched = True
+
+                if not re.search(r"ranged attack power|attack power against|in cat|in feral", cl):
+                    m = re.search(r"\+(\d+)\s+attack power", cl) or re.search(r"increases attack power by (\d+)", cl)
+                    if m:
+                        equip_stats["attack_power"] = max(equip_stats["attack_power"], float(m.group(1)))
+                        matched = True
+
+                m = re.search(r"chance to hit with spells by (\d+)%", cl)
+                if m:
+                    equip_stats["spell_hit"] = max(equip_stats["spell_hit"], float(m.group(1)) * 10.0)
+                    matched = True
+                else:
+                    m = re.search(r"chance to hit by (\d+)%", cl)
+                    if m:
+                        equip_stats["hit"] = max(equip_stats["hit"], float(m.group(1)) * 10.0)
+                        matched = True
+
+                m = re.search(r"critical strike with spells by (\d+)%", cl)
+                if m:
+                    equip_stats["spell_crit"] = max(equip_stats["spell_crit"], float(m.group(1)) * 14.0)
+                    matched = True
+                else:
+                    m = re.search(r"critical strike by (\d+)%", cl)
+                    if m:
+                        equip_stats["crit"] = max(equip_stats["crit"], float(m.group(1)) * 14.0)
+                        matched = True
+
+                m = re.search(r"restores (\d+) mana (?:per|every) 5 sec", cl)
+                if m:
+                    equip_stats["mp5"] = max(equip_stats["mp5"], float(m.group(1)))
+                    matched = True
+
+                m = re.search(r"increased defense \+(\d+)", cl)
+                if m:
+                    equip_stats["defense"] = max(equip_stats["defense"], float(m.group(1)))
+                    matched = True
+
+                m = re.search(r"chance to dodge an attack by (\d+)%", cl)
+                if m:
+                    equip_stats["dodge"] = max(equip_stats["dodge"], float(m.group(1)) * 14.0)
+                    matched = True
+
+                m = re.search(r"chance to parry an attack by (\d+)%", cl)
+                if m:
+                    equip_stats["parry"] = max(equip_stats["parry"], float(m.group(1)) * 14.0)
+                    matched = True
+
+                m = re.search(r"chance to block attacks with a shield by (\d+)%", cl)
+                if m:
+                    equip_stats["block"] = max(equip_stats["block"], float(m.group(1)) * 14.0)
+                    matched = True
+
+                m = re.search(r"block value of your shield by (\d+)", cl)
+                if m:
+                    equip_stats["block_value"] = max(equip_stats["block_value"], float(m.group(1)))
+                    matched = True
+
+                # Utility-only Equip effects (run speed, stealth, professions, etc.) — small tiebreaker only, not huge DPS
+                if not matched and re.search(
+                    r"(run speed|movement speed|stealth|lockpicking|fishing|swim|mount speed|fall damage|herbalism|mining|skinning|engineering|detection|underwater|breathing|minimap|tracking)",
+                    cl,
+                ):
+                    bonus["use_burst"] += 3.0
+                    short = clause[6:].strip()
+                    if len(short) > 48:
+                        short = short[:45].rstrip() + "..."
+                    tags.append(f"Equip: {short}")
+                    matched = True
+
+                # Non-regular / unique combat Equip effect (e.g. "Equip: Your attacks have a chance to...", thorns)
                 if not matched:
                     # Estimate value scaled by ilvl
-                    bonus["use_burst"] += max(12.0, ilvl * 0.55)
+                    bonus["use_burst"] += max(8.0, ilvl * 0.35)
                     short = clause[6:].strip()
                     if len(short) > 48:
                         short = short[:45].rstrip() + "..."
@@ -459,7 +539,7 @@ def parse_non_regular_effects(item):
                         short = short[:43].rstrip() + "..."
                     tags.append(f"Use: {short}")
 
-    return bonus, school_sp, tags
+    return bonus, equip_stats, school_sp, tags
 
 
 def can_class_equip(item, class_file, weapon_profs, armor_profs):
@@ -470,7 +550,7 @@ def can_class_equip(item, class_file, weapon_profs, armor_profs):
     if "cheater" in (item.get("effects") or "").lower():
         return False
     name = (item.get("name") or "").strip()
-    if re.match(r"^\d+\s+(Epic|Rare|Uncommon|Test)\b", name, re.IGNORECASE):
+    if re.match(r"^\d+\s+(Epic|Rare|Uncommon|Green|Blue|Purple|Test)\b", name, re.IGNORECASE):
         return False
 
     class_bit = CLASS_BITS[class_file]
@@ -503,7 +583,21 @@ def can_class_equip(item, class_file, weapon_profs, armor_profs):
     return True
 
 
-def score_item_for_spec(item, bonus, school_sp, spec_schools, weights):
+def score_item_for_spec(item, bonus, equip_stats, school_sp, spec_schools, weights):
+    is_caster = (weights.get("spell_power", 0) >= 1.8) or (weights.get("healing", 0) >= 1.8)
+
+    # Detect pure caster items so physical specs don't score spell crit/hit DB columns as melee crit/hit
+    item_sp = max(float(item.get("spell_power") or 0.0), float(equip_stats.get("spell_power") or 0.0))
+    item_heal = max(float(item.get("healing") or 0.0), float(equip_stats.get("healing") or 0.0))
+    item_phys = (
+        float(item.get("strength") or 0.0)
+        + float(item.get("agility") or 0.0)
+        + max(float(item.get("attack_power") or 0.0), float(equip_stats.get("attack_power") or 0.0))
+        + float(bonus.get("feral_ap") or 0.0)
+    )
+    is_pure_caster_item = (item_sp > 0.0 or item_heal > 0.0) and item_phys == 0.0
+    is_pure_phys_item = item_phys > 0.0 and item_sp == 0.0 and item_heal == 0.0
+
     score = 0.0
     for stat_key, w in weights.items():
         if stat_key == "school_sp":
@@ -511,8 +605,28 @@ def score_item_for_spec(item, bonus, school_sp, spec_schools, weights):
             for sch, val in school_sp.items():
                 mult = 1.0 if sch in spec_schools else 0.35
                 score += val * w * mult
+        elif stat_key == "hit":
+            if is_caster:
+                db_v = 0.0 if is_pure_phys_item else float(item.get("hit") or 0.0)
+                val = max(db_v, float(equip_stats.get("spell_hit") or 0.0)) + float(bonus.get("hit") or 0.0)
+            else:
+                db_v = 0.0 if is_pure_caster_item else float(item.get("hit") or 0.0)
+                val = max(db_v, float(equip_stats.get("hit") or 0.0)) + float(bonus.get("hit") or 0.0)
+            if val != 0.0:
+                score += val * w
+        elif stat_key == "crit":
+            if is_caster:
+                db_v = 0.0 if is_pure_phys_item else float(item.get("crit") or 0.0)
+                val = max(db_v, float(equip_stats.get("spell_crit") or 0.0)) + float(bonus.get("crit") or 0.0)
+            else:
+                db_v = 0.0 if is_pure_caster_item else float(item.get("crit") or 0.0)
+                val = max(db_v, float(equip_stats.get("crit") or 0.0)) + float(bonus.get("crit") or 0.0)
+            if val != 0.0:
+                score += val * w
         else:
-            val = float(item.get(stat_key) or 0.0) + float(bonus.get(stat_key) or 0.0)
+            db_v = float(item.get(stat_key) or 0.0)
+            eq_v = float(equip_stats.get(stat_key) or 0.0)
+            val = max(db_v, eq_v) + float(bonus.get(stat_key) or 0.0)
             if val != 0.0:
                 score += val * w
 
@@ -579,8 +693,8 @@ def main():
     item_meta_lua = {}  # itemID -> (effect_summary, item_set)
     for it in items:
         iid = int(it["id"])
-        bonus, school_sp, tags = parse_non_regular_effects(it)
-        parsed_cache[iid] = (bonus, school_sp, tags)
+        bonus, equip_stats, school_sp, tags = parse_non_regular_effects(it)
+        parsed_cache[iid] = (bonus, equip_stats, school_sp, tags)
         eff_str = "; ".join(tags[:2]) if tags else ""
         set_str = (it.get("item_set") or "").strip()
         if eff_str or set_str:
@@ -603,8 +717,8 @@ def main():
             if not can_class_equip(it, class_file, weapon_profs, armor_profs):
                 continue
             iid = int(it["id"])
-            bonus, school_sp, tags = parsed_cache[iid]
-            sc = score_item_for_spec(it, bonus, school_sp, spec_schools, weights)
+            bonus, equip_stats, school_sp, tags = parsed_cache[iid]
+            sc = score_item_for_spec(it, bonus, equip_stats, school_sp, spec_schools, weights)
             by_slot[it["slot"]].append((sc, int(it.get("item_level") or 0), iid, it["name"], tags))
 
         packed_map = {}
