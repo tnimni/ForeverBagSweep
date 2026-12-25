@@ -1110,6 +1110,19 @@ function UI.Refresh()
         mainFrame.statusText:SetText("|cff8e98a8Browsing Bags (visit vendor, mailbox, or bank to act)|r")
     end
 
+    -- Header version & DB status badge
+    if mainFrame.versionText then
+        local ver = Compat.GetAddOnVersion(ADDON_NAME)
+        if ns.ItemRankingsDB and ns.ItemRankingsDB.EnsureClassLoaded then
+            ns.ItemRankingsDB.EnsureClassLoaded()
+        end
+        local specKey = results.specProfile and results.specProfile.specKey
+        local dbActive = ns.ItemRankingsDB and ns.ItemRankingsDB.specs
+            and ((specKey and ns.ItemRankingsDB.specs[specKey] ~= nil) or next(ns.ItemRankingsDB.specs) ~= nil)
+        local dbTag = dbActive and " |cff4ce666[Rank DB]|r" or " |cffffaa33[Restart WoW for DB]|r"
+        mainFrame.versionText:SetText("|cff8e98a8v" .. ver .. "|r" .. dbTag)
+    end
+
     -- Header spec button & priority
     if results.specProfile then
         local modeSuffix = results.specProfile.isManual and " *" or ""
@@ -1831,11 +1844,7 @@ function UI.Init()
 
     local versionText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     versionText:SetPoint("LEFT", title, "RIGHT", 8, -1)
-    local ver = Compat.GetAddOnVersion(ADDON_NAME)
-    local dbTag = (ns.ItemRankingsDB and ns.ItemRankingsDB.specs and next(ns.ItemRankingsDB.specs) ~= nil)
-        and " |cff4ce666[Rank DB]|r"
-        or " |cffffaa33[Restart WoW for DB]|r"
-    versionText:SetText("|cff8e98a8v" .. ver .. "|r" .. dbTag)
+    versionText:SetText("|cff8e98a8v" .. Compat.GetAddOnVersion(ADDON_NAME) .. "|r")
     f.versionText = versionText
 
     local statusText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")

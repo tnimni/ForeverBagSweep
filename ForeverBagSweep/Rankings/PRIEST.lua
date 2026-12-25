@@ -1,8 +1,7 @@
 -- Auto-generated WoW Forever rankings for PRIEST
 local _, ns = ...
-if not ns.ItemRankingsDB or not UnitClass or select(2, UnitClass("player")) ~= "PRIEST" then return end
-local specs = ns.ItemRankingsDB.specs
-
+if not ns.ItemRankingsDB then return end
+ns.ItemRankingsDB.loaders["PRIEST"] = function(specs)
 specs["PRIEST_DISCIPLINE"] = (function()
 return {
 [35]=50222,[36]=50193,[39]=266,[40]=277,[41]=20245,[42]=20247,[43]=281,[44]=269,[46]=20240,[47]=272,[48]=259,[50]=20241,
@@ -402,7 +401,6 @@ return {
 [289292]=300135,[289296]=9460022,[289297]=7090033,
 }
 end)()
-
 specs["PRIEST_HOLY"] = (function()
 return {
 [35]=50222,[36]=50193,[39]=266,[40]=277,[41]=20245,[42]=20247,[43]=281,[44]=269,[46]=20240,[47]=272,[48]=259,[50]=20241,
@@ -802,7 +800,6 @@ return {
 [289292]=270143,[289296]=9320022,[289297]=6850033,
 }
 end)()
-
 specs["PRIEST_SHADOW"] = (function()
 return {
 [35]=50222,[36]=50193,[39]=266,[40]=277,[41]=20245,[42]=20247,[43]=281,[44]=269,[46]=20240,[47]=272,[48]=259,[50]=20241,
@@ -1202,4 +1199,4 @@ return {
 [289292]=300135,[289296]=7900022,[289297]=15530006,
 }
 end)()
-
+end

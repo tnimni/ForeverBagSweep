@@ -1,8 +1,7 @@
 -- Auto-generated WoW Forever rankings for WARRIOR
 local _, ns = ...
-if not ns.ItemRankingsDB or not UnitClass or select(2, UnitClass("player")) ~= "WARRIOR" then return end
-local specs = ns.ItemRankingsDB.specs
-
+if not ns.ItemRankingsDB then return end
+ns.ItemRankingsDB.loaders["WARRIOR"] = function(specs)
 specs["WARRIOR_ARMS"] = (function()
 return {
 [25]=790387,[35]=1030709,[36]=790386,[37]=750390,[39]=10791,[40]=10856,[41]=20784,[42]=20786,[43]=10860,[44]=10795,[46]=20779,[47]=10851,
@@ -847,7 +846,6 @@ return {
 [289295]=39430166,[290333]=18190101,
 }
 end)()
-
 specs["WARRIOR_FURY"] = (function()
 return {
 [25]=760387,[35]=990712,[36]=760386,[37]=720390,[39]=10791,[40]=10856,[41]=20784,[42]=20786,[43]=10860,[44]=10795,[46]=20779,[47]=10851,
@@ -1692,7 +1690,6 @@ return {
 [289295]=38180163,[290333]=17520101,
 }
 end)()
-
 specs["WARRIOR_PROTECTION"] = (function()
 return {
 [25]=340387,[35]=440712,[36]=340386,[37]=320390,[39]=40783,[40]=40844,[41]=20787,[42]=20789,[43]=40848,[44]=40786,[46]=20782,[47]=40839,
@@ -2537,4 +2534,4 @@ return {
 [289295]=20810130,[290333]=8050104,
 }
 end)()
-
+end

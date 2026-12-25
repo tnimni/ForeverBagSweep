@@ -654,7 +654,8 @@ def main():
         f.write(f'DB.build = "{lua_escape(client_build)}"\n')
         f.write(f'DB.generated = "{summary_json["generated_utc"]}"\n')
         f.write(f"DB.totalItems = {len(items)}\n")
-        f.write("DB.specs = {}\n\n")
+        f.write("DB.specs = {}\n")
+        f.write("DB.loaders = {}\n\n")
 
         # Non-regular effect summaries (wrapped in chunks of 500 to keep Lua 5.1 constant table tiny)
         f.write("DB.effects = {}\n")
@@ -702,11 +703,35 @@ local EQUIP_LOC_TO_DB_SLOT = {
     INVTYPE_RELIC = "Relic",
 }
 
+function DB.EnsureClassLoaded(classFile)
+    if not classFile and UnitClass then
+        local _, cf = UnitClass("player")
+        classFile = cf
+    end
+    if not classFile then
+        return false
+    end
+    local loader = DB.loaders[classFile]
+    if loader then
+        DB.loaders[classFile] = nil
+        loader(DB.specs)
+        return true
+    end
+    return false
+end
+
 function DB.GetItemRank(specKey, itemID, equipLoc)
     if not specKey or not itemID then
         return nil
     end
     local specTable = DB.specs[specKey]
+    if not specTable then
+        local classFile = specKey:match("^([^_]+)_")
+        if classFile then
+            DB.EnsureClassLoaded(classFile)
+            specTable = DB.specs[specKey]
+        end
+    end
     if not specTable then
         return nil
     end
@@ -750,8 +775,8 @@ end
         with open(class_path, "w", encoding="utf-8") as cf:
             cf.write(f"-- Auto-generated WoW Forever rankings for {class_file}\n")
             cf.write("local _, ns = ...\n")
-            cf.write(f'if not ns.ItemRankingsDB or not UnitClass or select(2, UnitClass("player")) ~= "{class_file}" then return end\n')
-            cf.write("local specs = ns.ItemRankingsDB.specs\n\n")
+            cf.write("if not ns.ItemRankingsDB then return end\n")
+            cf.write(f'ns.ItemRankingsDB.loaders["{class_file}"] = function(specs)\n')
             for spec_key in sorted(specs_by_class[class_file]):
                 cf.write(f'specs["{spec_key}"] = (function()\nreturn {{\n')
                 row_chunks = []
@@ -762,7 +787,8 @@ end
                         row_chunks = []
                 if row_chunks:
                     cf.write(",".join(row_chunks) + ",\n")
-                cf.write("}\nend)()\n\n")
+                cf.write("}\nend)()\n")
+            cf.write("end\n")
         total_class_kb += os.path.getsize(class_path) / 1024.0
 
     # Write JSON summary

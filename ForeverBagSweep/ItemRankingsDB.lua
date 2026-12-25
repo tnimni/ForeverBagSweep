@@ -6,9 +6,10 @@ local DB = {}
 ns.ItemRankingsDB = DB
 
 DB.build = "1.60.1"
-DB.generated = "2026-12-25T12:39:31Z"
+DB.generated = "2026-12-25T13:12:00Z"
 DB.totalItems = 11588
 DB.specs = {}
+DB.loaders = {}
 
 DB.effects = {}
 (function(t)
@@ -1368,11 +1369,35 @@ local EQUIP_LOC_TO_DB_SLOT = {
     INVTYPE_RELIC = "Relic",
 }
 
+function DB.EnsureClassLoaded(classFile)
+    if not classFile and UnitClass then
+        local _, cf = UnitClass("player")
+        classFile = cf
+    end
+    if not classFile then
+        return false
+    end
+    local loader = DB.loaders[classFile]
+    if loader then
+        DB.loaders[classFile] = nil
+        loader(DB.specs)
+        return true
+    end
+    return false
+end
+
 function DB.GetItemRank(specKey, itemID, equipLoc)
     if not specKey or not itemID then
         return nil
     end
     local specTable = DB.specs[specKey]
+    if not specTable then
+        local classFile = specKey:match("^([^_]+)_")
+        if classFile then
+            DB.EnsureClassLoaded(classFile)
+            specTable = DB.specs[specKey]
+        end
+    end
     if not specTable then
         return nil
     end

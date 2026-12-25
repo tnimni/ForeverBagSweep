@@ -1,8 +1,7 @@
 -- Auto-generated WoW Forever rankings for SHAMAN
 local _, ns = ...
-if not ns.ItemRankingsDB or not UnitClass or select(2, UnitClass("player")) ~= "SHAMAN" then return end
-local specs = ns.ItemRankingsDB.specs
-
+if not ns.ItemRankingsDB then return end
+ns.ItemRankingsDB.loaders["SHAMAN"] = function(specs)
 specs["SHAMAN_ELEMENTAL"] = (function()
 return {
 [35]=50497,[36]=50279,[37]=50277,[39]=10700,[40]=10743,[41]=20696,[42]=20698,[43]=10747,[44]=10704,[46]=20691,[47]=10738,[48]=10693,
@@ -727,7 +726,6 @@ return {
 [288931]=4000052,[289292]=300194,[289295]=2880105,
 }
 end)()
-
 specs["SHAMAN_ENHANCEMENT"] = (function()
 return {
 [35]=940500,[36]=710276,[37]=680279,[39]=10700,[40]=10743,[41]=20696,[42]=20698,[43]=10747,[44]=10704,[46]=20691,[47]=10738,[48]=10693,
@@ -1452,7 +1450,6 @@ return {
 [288931]=2080130,[289292]=20810108,[289295]=36170116,
 }
 end)()
-
 specs["SHAMAN_RESTORATION"] = (function()
 return {
 [35]=50497,[36]=50279,[37]=50277,[39]=10700,[40]=10743,[41]=20696,[42]=20698,[43]=10747,[44]=10704,[46]=20691,[47]=10738,[48]=10693,
@@ -2177,4 +2174,4 @@ return {
 [288931]=3680068,[289292]=270205,[289295]=2840114,
 }
 end)()
-
+end

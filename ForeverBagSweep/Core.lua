@@ -336,6 +336,9 @@ local function handleSlashCommand(msg)
             ns.Print("|cffff5555ItemRankingsDB is NOT loaded!|r Fully restart WoW Forever (not just /reload) so new TOC files load.")
             return
         end
+        if ns.ItemRankingsDB and ns.ItemRankingsDB.EnsureClassLoaded then
+            ns.ItemRankingsDB.EnsureClassLoaded()
+        end
         local profile = ns.Evaluator and ns.Evaluator.GetPlayerSpecProfile()
         local specKey = profile and profile.specKey or "NONE"
         local specTable = ns.ItemRankingsDB.specs and ns.ItemRankingsDB.specs[specKey]
@@ -458,7 +461,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         end
         local dbStatus = ""
         if ns.ItemRankingsDB then
-            local profile = ns.Evaluator and ns.Evaluator.GetPlayerSpecProfile()
+            if ns.ItemRankingsDB and ns.ItemRankingsDB.EnsureClassLoaded then
+            ns.ItemRankingsDB.EnsureClassLoaded()
+        end
+        local profile = ns.Evaluator and ns.Evaluator.GetPlayerSpecProfile()
             local specKey = profile and profile.specKey or ""
             local specLoaded = (ns.ItemRankingsDB.specs and ns.ItemRankingsDB.specs[specKey]) and "active" or "fallback"
             dbStatus = string.format(" |cff4ce666(Rankings DB: %d items, %s)|r", ns.ItemRankingsDB.totalItems or 0, specLoaded)

@@ -1,8 +1,7 @@
 -- Auto-generated WoW Forever rankings for ROGUE
 local _, ns = ...
-if not ns.ItemRankingsDB or not UnitClass or select(2, UnitClass("player")) ~= "ROGUE" then return end
-local specs = ns.ItemRankingsDB.specs
-
+if not ns.ItemRankingsDB then return end
+ns.ItemRankingsDB.loaders["ROGUE"] = function(specs)
 specs["ROGUE_ASSASSINATION"] = (function()
 return {
 [25]=740304,[36]=740303,[39]=491,[40]=526,[41]=20478,[42]=20480,[43]=530,[44]=494,[46]=20473,[47]=521,[48]=484,[50]=20474,
@@ -557,7 +556,6 @@ return {
 [288929]=270380,[288930]=180410,[288931]=750248,[289292]=20560123,[289294]=26010136,[290333]=16290106,
 }
 end)()
-
 specs["ROGUE_COMBAT"] = (function()
 return {
 [25]=760304,[36]=760303,[39]=491,[40]=526,[41]=20478,[42]=20480,[43]=530,[44]=494,[46]=20473,[47]=521,[48]=484,[50]=20474,
@@ -1112,7 +1110,6 @@ return {
 [288929]=270380,[288930]=180410,[288931]=750248,[289292]=21120123,[289294]=26690136,[290333]=16740107,
 }
 end)()
-
 specs["ROGUE_SUBTLETY"] = (function()
 return {
 [25]=740304,[36]=740303,[39]=491,[40]=526,[41]=20478,[42]=20480,[43]=530,[44]=494,[46]=20473,[47]=521,[48]=484,[50]=20474,
@@ -1667,4 +1664,4 @@ return {
 [288929]=300380,[288930]=200409,[288931]=750252,[289292]=20590123,[289294]=25980136,[290333]=16290106,
 }
 end)()
-
+end

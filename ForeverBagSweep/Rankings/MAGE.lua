@@ -1,8 +1,7 @@
 -- Auto-generated WoW Forever rankings for MAGE
 local _, ns = ...
-if not ns.ItemRankingsDB or not UnitClass or select(2, UnitClass("player")) ~= "MAGE" then return end
-local specs = ns.ItemRankingsDB.specs
-
+if not ns.ItemRankingsDB then return end
+ns.ItemRankingsDB.loaders["MAGE"] = function(specs)
 specs["MAGE_ARCANE"] = (function()
 return {
 [25]=50148,[35]=50217,[39]=262,[40]=273,[41]=20239,[42]=20241,[43]=277,[44]=265,[46]=20234,[47]=268,[48]=255,[50]=20235,
@@ -399,7 +398,6 @@ return {
 [289294]=220258,
 }
 end)()
-
 specs["MAGE_FIRE"] = (function()
 return {
 [25]=50148,[35]=50217,[39]=262,[40]=273,[41]=20239,[42]=20241,[43]=277,[44]=265,[46]=20234,[47]=268,[48]=255,[50]=20235,
@@ -796,7 +794,6 @@ return {
 [289294]=220258,
 }
 end)()
-
 specs["MAGE_FROST"] = (function()
 return {
 [25]=50148,[35]=50217,[39]=262,[40]=273,[41]=20239,[42]=20241,[43]=277,[44]=265,[46]=20234,[47]=268,[48]=255,[50]=20235,
@@ -1193,4 +1190,4 @@ return {
 [289294]=220258,
 }
 end)()
-
+end
