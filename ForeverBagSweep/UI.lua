@@ -1803,6 +1803,13 @@ function UI.Init()
     title:SetPoint("TOPLEFT", logo, "TOPRIGHT", 10, 2)
     title:SetText("ForeverBagSweep")
 
+    local versionText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    versionText:SetPoint("LEFT", title, "RIGHT", 8, -1)
+    local ver = Compat.GetAddOnVersion(ADDON_NAME)
+    local dbTag = ns.ItemRankingsDB and " |cff4ce666[DB]|r" or ""
+    versionText:SetText("|cff8e98a8v" .. ver .. "|r" .. dbTag)
+    f.versionText = versionText
+
     local statusText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     statusText:SetPoint("BOTTOMLEFT", logo, "BOTTOMRIGHT", 10, -2)
     f.statusText = statusText

@@ -607,6 +607,17 @@ function Compat.GetPlayerProfessions()
     return profs, count
 end
 
+-- Addon metadata helper (reads Version from .toc)
+function Compat.GetAddOnVersion(addonName)
+    local ver = nil
+    if C_AddOns and C_AddOns.GetAddOnMetadata then
+        ver = C_AddOns.GetAddOnMetadata(addonName, "Version")
+    elseif GetAddOnMetadata then
+        ver = GetAddOnMetadata(addonName, "Version")
+    end
+    return ver or "dev"
+end
+
 -- Money formatting helper
 function Compat.FormatMoney(copper)
     copper = tonumber(copper) or 0
