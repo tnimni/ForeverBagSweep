@@ -255,7 +255,7 @@ local function createFlyoutRow(parent, index)
 
     local rankText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     rankText:SetPoint("TOPRIGHT", row, "TOPRIGHT", -6, -3)
-    rankText:SetWidth(98)
+    rankText:SetWidth(108)
     rankText:SetJustifyH("RIGHT")
     rankText:SetWordWrap(false)
     row.rankText = rankText
@@ -402,7 +402,7 @@ local function showFlyoutForSlot(slotDef, slotBtn)
             local r = entry.eval.itemRank
             local br = entry.eval.baseRank
             local rc = (br and r < br) and "|cff33ff66" or "|cffffd100"
-            table.insert(rankParts, string.format("%s#%d|r", rc, r))
+            table.insert(rankParts, string.format("%s[#%d]|r", rc, r))
         end
         if isUpgrade then
             local pct = entry.eval.pctDiff or 0

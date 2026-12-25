@@ -957,7 +957,7 @@ local function createRow(parent, index)
 
     local rankText = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     rankText:SetPoint("RIGHT", priceText, "LEFT", -8, 0)
-    rankText:SetWidth(86)
+    rankText:SetWidth(96)
     rankText:SetJustifyH("RIGHT")
     rankText:SetWordWrap(false)
     row.rankText = rankText
@@ -1405,11 +1405,11 @@ function UI.Refresh()
                 local tot = entry.eval.slotTotal
                 if br and br ~= r then
                     local rankColor = (r < br) and "|cff33ff66" or "|cffffd100"
-                    row.rankText:SetText(string.format("%s#%d vs #%d|r", rankColor, r, br))
+                    row.rankText:SetText(string.format("%s[#%d vs #%d]|r", rankColor, r, br))
                 elseif tot then
-                    row.rankText:SetText(string.format("|cffffd100#%d / %d|r", r, tot))
+                    row.rankText:SetText(string.format("|cffffd100[#%d / %d]|r", r, tot))
                 else
-                    row.rankText:SetText(string.format("|cffffd100#%d|r", r))
+                    row.rankText:SetText(string.format("|cffffd100[#%d]|r", r))
                 end
             else
                 row.rankText:SetText("")
@@ -2538,7 +2538,7 @@ function UI.Init()
     colItem:SetText("ITEM & DETAILS")
 
     local colRank = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    colRank:SetPoint("RIGHT", colHeader, "RIGHT", -296, 0)
+    colRank:SetPoint("RIGHT", colHeader, "RIGHT", -302, 0)
     colRank:SetText("RANK")
 
     local colVal = colHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")

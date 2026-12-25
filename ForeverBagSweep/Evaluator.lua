@@ -1201,15 +1201,27 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
     if hasEmptySlot and (not bestSetBaseline or itemScore > bestSetBaseline.score) then
         local topGains = formatStatDiffSummary(itemStats, {}, weights, true)
         local statText = #topGains > 0 and (": " .. table.concat(topGains, ", ")) or ""
+        local emptyLines = {
+            string.format("Spec: %s (%s)", specProfile.label, specProfile.priority),
+        }
+        if itemDBRank and itemDBRank.rank then
+            local totalStr = itemDBRank.slotTotal and (" / " .. itemDBRank.slotTotal) or ""
+            local slotStr = itemDBRank.slotName and (" " .. itemDBRank.slotName) or ""
+            table.insert(emptyLines, string.format(
+                "|cffffd100Forever DB Rank: #%d%s%s (Score %.1f)|r",
+                itemDBRank.rank, totalStr, slotStr, itemDBRank.score or itemScore
+            ))
+        end
+        table.insert(emptyLines, "|cff33ff66Upgrade: Fills an empty equipment slot|r" .. statText)
         return {
             status = "upgrade",
             pctDiff = 100,
+            itemScore = itemScore,
+            itemRank = itemDBRank and itemDBRank.rank or nil,
+            slotTotal = itemDBRank and itemDBRank.slotTotal or nil,
             shortReason = "Empty slot upgrade" .. statText,
             specLabel = specProfile.label,
-            tooltipLines = {
-                string.format("Spec: %s (%s)", specProfile.label, specProfile.priority),
-                "|cff33ff66Upgrade: Fills an empty equipment slot|r" .. statText,
-            },
+            tooltipLines = emptyLines,
         }
     end
 
