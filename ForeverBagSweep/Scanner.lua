@@ -400,6 +400,20 @@ function Scanner.ScanBags()
                     -- 1. Equipment Manager Set items are ALWAYS protected and listed separately
                     if equippable and setNames and #setNames > 0 then
                         entry.reason = "Set: " .. table.concat(setNames, ", ")
+                        if ns.ItemRankingsDB and ns.ItemRankingsDB.GetItemRank and specProfile and specProfile.specKey then
+                            local r = ns.ItemRankingsDB.GetItemRank(specProfile.specKey, itemID, equipLoc)
+                            if r then
+                                entry.eval = {
+                                    itemRank = r.rank,
+                                    slotTotal = r.slotTotal,
+                                    tooltipLines = {
+                                        string.format("|cff00ccffForeverBagSweep (%s)|r", specProfile.label),
+                                        string.format("|cffffd100Forever DB Rank: #%d%s (Score %.1f)|r",
+                                            r.rank, r.slotTotal and (" / " .. r.slotTotal) or "", r.score or 0),
+                                    },
+                                }
+                            end
+                        end
                         table.insert(results.setEquipment, entry)
 
                     -- 2. Always-protected or user Keep-listed items

@@ -390,13 +390,16 @@ local function showFlyoutForSlot(slotDef, slotBtn)
         row.icon:SetTexture(entry.icon or 134400)
 
         local badge = ""
+        if entry.eval and entry.eval.itemRank then
+            badge = string.format(" |cffffd100[#%d]|r", entry.eval.itemRank)
+        end
         if isUpgrade then
             local pct = entry.eval.pctDiff or 0
-            badge = (pct > 0 and pct < 100) and string.format(" |cff33ff66[+%d%%]|r", pct) or " |cff33ff66[Upgrade]|r"
+            badge = badge .. ((pct > 0 and pct < 100) and string.format(" |cff33ff66[+%d%%]|r", pct) or " |cff33ff66[Upgrade]|r")
         elseif isSidegrade then
-            badge = " |cffffd100[Sidegrade]|r"
+            badge = badge .. " |cffffd100[Sidegrade]|r"
         elseif entry.eval and entry.eval.pctDiff and entry.eval.pctDiff < 0 then
-            badge = string.format(" |cff999999[%d%%]|r", entry.eval.pctDiff)
+            badge = badge .. string.format(" |cff999999[%d%%]|r", entry.eval.pctDiff)
         end
         if entry.setNames and #entry.setNames > 0 then
             badge = badge .. " |cff4ce666[Set]|r"

@@ -1271,18 +1271,13 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
         statSummary = statSummary .. " | loses " .. baseEff
     end
 
-    local rankPrefix = ""
-    if itemDBRank and itemDBRank.rank then
-        rankPrefix = string.format("#%d ", itemDBRank.rank)
-    end
-
     local shortReason
     if status == "upgrade" then
-        shortReason = string.format("%sBetter than %s (+%d%%): %s", rankPrefix, targetLabel, pctDiff, statSummary)
+        shortReason = string.format("Better than %s (+%d%%): %s", targetLabel, pctDiff, statSummary)
     elseif status == "downgrade" then
-        shortReason = string.format("%sWorse than %s (%d%%): %s", rankPrefix, targetLabel, pctDiff, statSummary)
+        shortReason = string.format("Worse than %s (%d%%): %s", targetLabel, pctDiff, statSummary)
     else
-        shortReason = string.format("%sSimilar to %s (%+d%%): %s", rankPrefix, targetLabel, pctDiff, statSummary)
+        shortReason = string.format("Similar to %s (%+d%%): %s", targetLabel, pctDiff, statSummary)
     end
 
     -- Build rich tooltip breakdown lines
@@ -1336,6 +1331,10 @@ function Evaluator.EvaluateEquipment(entry, slots, specProfile, setSlotIndex)
         pctDiff = pctDiff,
         itemScore = itemScore,
         baseScore = baseline.score,
+        itemRank = itemDBRank and itemDBRank.rank or nil,
+        slotTotal = itemDBRank and itemDBRank.slotTotal or nil,
+        baseRank = baseline.dbRank and baseline.dbRank.rank or nil,
+        itemEffect = itemEff,
         comparedTo = targetLabel,
         shortReason = shortReason,
         specLabel = specProfile.label,
@@ -1434,7 +1433,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
             local name, _, quality, baseIlvl, _, _, _, _, equipLoc, iconTex = Compat.GetItemInfo(eqLink)
             if name and equipLoc then
                 local ilvl = Compat.GetDetailedItemLevelInfo(eqLink) or baseIlvl or 0
-                local score, stats = Evaluator.ScoreItem(eqLink, weights, ilvl, nil, nil, invSlot, specProfile.specKey, equipLoc)
+                local score, stats, _, _, dbRank = Evaluator.ScoreItem(eqLink, weights, ilvl, nil, nil, invSlot, specProfile.specKey, equipLoc)
                 local cand = {
                     uid = "eq:" .. invSlot,
                     source = "equipped",
@@ -1447,6 +1446,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
                     equipLoc = equipLoc,
                     score = score,
                     stats = stats,
+                    dbRank = dbRank,
                     isBoE = false,
                 }
                 equippedBySlot[invSlot] = cand
@@ -1471,7 +1471,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
                         local ilvl = Compat.GetDetailedItemLevelInfo(itemLink or info.itemID) or baseIlvl or 0
                         local isBound = Compat.IsBound(bagID, slot, info)
                         local isBoE = (bindType == 2) and (not isBound)
-                        local score, stats = Evaluator.ScoreItem(itemLink or info.itemID, weights, ilvl, bagID, slot, nil, specProfile.specKey, equipLoc)
+                        local score, stats, _, _, dbRank = Evaluator.ScoreItem(itemLink or info.itemID, weights, ilvl, bagID, slot, nil, specProfile.specKey, equipLoc)
                         local cand = {
                             uid = "bag:" .. bagID .. ":" .. slot,
                             source = "bag",
@@ -1486,6 +1486,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
                             equipLoc = equipLoc,
                             score = score,
                             stats = stats,
+                            dbRank = dbRank,
                             isBoE = isBoE,
                         }
                         addCandidate(cand)
@@ -1648,6 +1649,11 @@ function Evaluator.BuildSuggestedSet(specProfile)
                 string.format("|cff00ccffSuggested for %s|r", specProfile.label),
                 string.format("|cffaaaaaaPriority: %s|r", specProfile.priority),
             }
+            if chosen.dbRank and chosen.dbRank.rank then
+                local tot = chosen.dbRank.slotTotal and (" / " .. chosen.dbRank.slotTotal) or ""
+                table.insert(tooltipLines, string.format("|cffffd100Forever DB Rank: #%d%s (Score %.1f)|r",
+                    chosen.dbRank.rank, tot, chosen.dbRank.score or chosen.score))
+            end
             if isSwap then
                 table.insert(tooltipLines, string.format("|cff33ff66Swap from Bag (+%d%%)|r — %s", pctGain, statDiffStr))
                 if current and current.link then
@@ -1675,7 +1681,12 @@ function Evaluator.BuildSuggestedSet(specProfile)
                 ilvl = chosen.ilvl,
                 isBoE = chosen.isBoE,
                 isEquippable = true,
-                eval = { tooltipLines = tooltipLines },
+                eval = {
+                    tooltipLines = tooltipLines,
+                    itemRank = chosen.dbRank and chosen.dbRank.rank or nil,
+                    slotTotal = chosen.dbRank and chosen.dbRank.slotTotal or nil,
+                    baseRank = current and current.dbRank and current.dbRank.rank or nil,
+                },
             })
         end
     end

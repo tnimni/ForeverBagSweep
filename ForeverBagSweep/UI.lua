@@ -1360,14 +1360,27 @@ function UI.Refresh()
 
             local displayName = entry.link or entry.name
             if entry.isEquippable and entry.ilvl and entry.ilvl > 0 then
-                displayName = displayName .. string.format(" |cff8e98a8(ilvl %d)|r", entry.ilvl)
+                displayName = displayName .. string.format(" |cff8e98a8(%d)|r", entry.ilvl)
+            end
+            if entry.eval and entry.eval.itemRank then
+                local r = entry.eval.itemRank
+                local br = entry.eval.baseRank
+                local tot = entry.eval.slotTotal
+                if br and br ~= r then
+                    local rankColor = (r < br) and "|cff33ff66" or "|cffffd100"
+                    displayName = displayName .. string.format(" %s[Rank #%d vs #%d]|r", rankColor, r, br)
+                elseif tot then
+                    displayName = displayName .. string.format(" |cffffd100[Rank #%d/%d]|r", r, tot)
+                else
+                    displayName = displayName .. string.format(" |cffffd100[Rank #%d]|r", r)
+                end
             end
             if entry.isUnusable then
                 displayName = displayName .. " |cffff4040[Can't Use]|r"
             elseif isUpgrade then
                 local pct = entry.eval.pctDiff or 0
                 if pct > 0 and pct < 100 then
-                    displayName = displayName .. string.format(" |cff33ff66[Upgrade +%d%%]|r", pct)
+                    displayName = displayName .. string.format(" |cff33ff66[+%d%%]|r", pct)
                 else
                     displayName = displayName .. " |cff33ff66[Upgrade]|r"
                 end
@@ -1806,7 +1819,9 @@ function UI.Init()
     local versionText = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     versionText:SetPoint("LEFT", title, "RIGHT", 8, -1)
     local ver = Compat.GetAddOnVersion(ADDON_NAME)
-    local dbTag = ns.ItemRankingsDB and " |cff4ce666[DB]|r" or ""
+    local dbTag = (ns.ItemRankingsDB and ns.ItemRankingsDB.specs and next(ns.ItemRankingsDB.specs) ~= nil)
+        and " |cff4ce666[Rank DB]|r"
+        or " |cffffaa33[Restart WoW for DB]|r"
     versionText:SetText("|cff8e98a8v" .. ver .. "|r" .. dbTag)
     f.versionText = versionText
 
