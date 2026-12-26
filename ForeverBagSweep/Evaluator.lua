@@ -989,37 +989,66 @@ local function getCombinedItemStats(itemLink, fallbackIlvl, bagID, slot, invSlot
     return merged, equipData.specialEffects
 end
 
+local function hasRandomSuffix(itemLink)
+    if type(itemLink) ~= "string" then
+        return false
+    end
+    local payload = itemLink:match("item:([^|]+)")
+    if not payload then
+        return false
+    end
+    -- item:itemID:enchantID:gem1:gem2:gem3:gem4:suffixID:...
+    local idx = 0
+    for field in (payload .. ":"):gmatch("([^:]*):") do
+        idx = idx + 1
+        if idx == 7 then
+            local suffixID = tonumber(field)
+            return suffixID ~= nil and suffixID ~= 0
+        end
+    end
+    return false
+end
+
 function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl, bagID, slot, invSlot, specKey, equipLoc)
     local stats, specialEffects = getCombinedItemStats(itemLink, fallbackIlvl, bagID, slot, invSlot)
 
-    -- Prefer pre-computed WoW Forever ItemRankingsDB score when available (includes full Equip/Use/Proc & school SP analysis)
-    local dbRank = nil
-    local itemID = extractItemID(itemLink)
-    if ns.ItemRankingsDB and ns.ItemRankingsDB.GetItemRank and specKey and itemID then
-        dbRank = ns.ItemRankingsDB.GetItemRank(specKey, itemID, equipLoc)
-    end
-
-    if dbRank and dbRank.score then
-        return dbRank.score, stats, true, specialEffects, dbRank
-    end
-
-    local score = 0
+    -- Always compute live stat score (handles random-suffix items like "of the Bandit" / "of the Monkey"
+    -- whose base DB entry has no stats, plus any custom/modified items).
+    local liveScore = 0
     local hasWeightedStat = false
 
     for statKey, value in pairs(stats) do
         local w = weights[statKey]
         if w and value and value ~= 0 then
-            score = score + (value * w)
+            liveScore = liveScore + (value * w)
             hasWeightedStat = true
         end
     end
 
     -- Fallback tiny ilvl tiebreaker when item has no weighted raw stats or equip effects
     if not hasWeightedStat and fallbackIlvl and fallbackIlvl > 0 then
-        score = fallbackIlvl * 0.25
+        liveScore = fallbackIlvl * 0.25
     end
 
-    return score, stats, hasWeightedStat, specialEffects, nil
+    local isRandomSuffix = hasRandomSuffix(itemLink)
+
+    -- Prefer pre-computed WoW Forever ItemRankingsDB score for fixed-stat items
+    -- (includes full Equip/Use/Proc & school SP analysis), unless the item has a random suffix
+    -- or live stats clearly exceed an unpopulated base DB record.
+    local dbRank = nil
+    local itemID = extractItemID(itemLink)
+    if (not isRandomSuffix) and ns.ItemRankingsDB and ns.ItemRankingsDB.GetItemRank and specKey and itemID then
+        dbRank = ns.ItemRankingsDB.GetItemRank(specKey, itemID, equipLoc)
+    end
+
+    if dbRank and dbRank.score then
+        if hasWeightedStat and dbRank.score <= 5.0 and liveScore > (dbRank.score + 4.0) then
+            return liveScore, stats, true, specialEffects, nil
+        end
+        return dbRank.score, stats, true, specialEffects, dbRank
+    end
+
+    return liveScore, stats, hasWeightedStat, specialEffects, nil
 end
 
 local function formatStatDiffSummary(itemStats, baseStats, weights, wantPositive)
@@ -1768,7 +1797,7 @@ function Evaluator.AppendTooltipRank(tooltip, itemLinkOrID)
         return
     end
 
-    local _, _, _, _, _, _, _, _, equipLoc = Compat.GetItemInfo(itemLinkOrID)
+    local _, _, _, baseIlvl, _, _, _, _, equipLoc = Compat.GetItemInfo(itemLinkOrID)
     if not equipLoc or not EQUIP_LOC_SLOTS[equipLoc] then
         return
     end
@@ -1778,19 +1807,29 @@ function Evaluator.AppendTooltipRank(tooltip, itemLinkOrID)
         return
     end
 
-    local dbRank = ns.ItemRankingsDB.GetItemRank(specProfile.specKey, itemID, equipLoc)
-    if not dbRank or not dbRank.rank then
+    local ilvl = Compat.GetDetailedItemLevelInfo(itemLinkOrID) or baseIlvl or 0
+    local itemScore, _, _, _, dbRank = Evaluator.ScoreItem(
+        itemLinkOrID, specProfile.weights, ilvl, nil, nil, nil, specProfile.specKey, equipLoc
+    )
+    if (not dbRank or not dbRank.rank) and (not itemScore or itemScore <= 0) then
         return
     end
 
-    local totalStr = dbRank.slotTotal and (" / " .. dbRank.slotTotal) or ""
-    local slotStr = dbRank.slotName and (" " .. dbRank.slotName) or ""
     tooltip:AddLine(" ")
     tooltip:AddLine(string.format("|cff00ccffForeverBagSweep|r |cffaaaaaa(%s)|r", specProfile.label))
-    tooltip:AddLine(string.format(
-        "|cffffd100Forever DB Rank: [#%d%s]%s (Score %.1f)|r",
-        dbRank.rank, totalStr, slotStr, dbRank.score or 0
-    ))
+    if dbRank and dbRank.rank then
+        local totalStr = dbRank.slotTotal and (" / " .. dbRank.slotTotal) or ""
+        local slotStr = dbRank.slotName and (" " .. dbRank.slotName) or ""
+        tooltip:AddLine(string.format(
+            "|cffffd100Forever DB Rank: [#%d%s]%s (Score %.1f)|r",
+            dbRank.rank, totalStr, slotStr, dbRank.score or itemScore
+        ))
+    else
+        tooltip:AddLine(string.format(
+            "|cffffd100Forever DB Rank: [Random Suffix] (Live Score %.1f)|r",
+            itemScore
+        ))
+    end
 
     -- Compare against currently equipped item in the matching slot(s) unless this tooltip IS already an equipped item
     local isShoppingTip = (tooltip == ShoppingTooltip1 or tooltip == ShoppingTooltip2)
@@ -1800,35 +1839,40 @@ function Evaluator.AppendTooltipRank(tooltip, itemLinkOrID)
 
     if not isShoppingTip and not isCharSlotOwner then
         local slots = EQUIP_LOC_SLOTS[equipLoc]
-        local weakEqLink, weakEqRank = nil, nil
+        local weakEqLink, weakEqScore, weakEqRank = nil, nil, nil
         for _, invSlot in ipairs(slots) do
             local eqLink = GetInventoryItemLink and GetInventoryItemLink("player", invSlot)
             if eqLink then
                 local eqID = extractItemID(eqLink)
                 if eqID and eqID ~= itemID then
-                    local _, _, _, _, _, _, _, _, eqLoc = Compat.GetItemInfo(eqLink)
-                    local eqRank = ns.ItemRankingsDB.GetItemRank(specProfile.specKey, eqID, eqLoc or equipLoc)
-                    if eqRank and eqRank.score then
-                        if (not weakEqRank) or eqRank.score < weakEqRank.score then
-                            weakEqLink = eqLink
-                            weakEqRank = eqRank
-                        end
+                    local _, _, _, eqBaseIlvl, _, _, _, _, eqLoc = Compat.GetItemInfo(eqLink)
+                    local eqIlvl = Compat.GetDetailedItemLevelInfo(eqLink) or eqBaseIlvl or 0
+                    local eqScore, _, _, _, eqRank = Evaluator.ScoreItem(
+                        eqLink, specProfile.weights, eqIlvl, nil, nil, invSlot, specProfile.specKey, eqLoc or equipLoc
+                    )
+                    if eqScore and ((not weakEqScore) or eqScore < weakEqScore) then
+                        weakEqLink = eqLink
+                        weakEqScore = eqScore
+                        weakEqRank = eqRank
                     end
                 end
             end
         end
-        if weakEqLink and weakEqRank and weakEqRank.rank then
-            local diffPct = (weakEqRank.score and weakEqRank.score > 0)
-                and math.floor((((dbRank.score - weakEqRank.score) / weakEqRank.score) * 100) + 0.5) or 0
+        if weakEqLink and weakEqScore then
+            local diffPct = (weakEqScore > 0)
+                and math.floor((((itemScore - weakEqScore) / weakEqScore) * 100) + 0.5) or 0
             local pctColor = diffPct >= 3 and "|cff33ff66" or (diffPct <= -3 and "|cffff7777" or "|cffffd100")
+            local eqTag = (weakEqRank and weakEqRank.rank)
+                and string.format(" [#%d]", weakEqRank.rank)
+                or string.format(" [Score %.1f]", weakEqScore)
             tooltip:AddLine(string.format(
-                "vs Equipped %s [#%d]: %s%+d%%|r",
-                weakEqLink, weakEqRank.rank, pctColor, diffPct
+                "vs Equipped %s%s: %s%+d%%|r",
+                weakEqLink, eqTag, pctColor, diffPct
             ))
         end
     end
 
-    if dbRank.effectNote and dbRank.effectNote ~= "" then
+    if dbRank and dbRank.effectNote and dbRank.effectNote ~= "" then
         tooltip:AddLine("|cff33ff66Effect: " .. dbRank.effectNote .. "|r", 0.2, 1, 0.4, true)
     end
 end
