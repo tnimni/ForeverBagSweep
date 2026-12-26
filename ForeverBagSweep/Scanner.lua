@@ -640,6 +640,7 @@ function Scanner.ScanContainers(bagIndices)
                     local detailedIlvl = Compat.GetDetailedItemLevelInfo(itemLink or itemID) or itemLevel or 0
                     local unitPrice = (info.hasNoValue and 0) or (sellPrice or 0)
                     local totalPrice = unitPrice * stackCount
+                    local isBound = Compat.IsBound(bagID, slot, info)
                     local equippable = isEquippableGear(equipLoc, classID)
                     local setNames = byBagSlot[key] or (equippable and byItemID[itemID] or nil)
 
@@ -673,6 +674,7 @@ function Scanner.ScanContainers(bagIndices)
                         itemType = itemType,
                         itemSubType = itemSubType,
                         category = category,
+                        isBound = isBound,
                         isLocked = info.isLocked or false,
                         isEquippable = equippable,
                         setNames = setNames,

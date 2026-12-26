@@ -1499,6 +1499,7 @@ function Evaluator.BuildSuggestedSet(specProfile)
                             score = score,
                             stats = stats,
                             dbRank = dbRank,
+                            isBound = isBound,
                             isBoE = isBoE,
                         }
                         addCandidate(cand)
@@ -1686,11 +1687,13 @@ function Evaluator.BuildSuggestedSet(specProfile)
                 -- Standard UI row fields for seamless hover/rendering
                 bag = chosen.bag,
                 slot = chosen.slot,
+                slotKey = (chosen.bag ~= nil and chosen.slot ~= nil) and (chosen.bag .. ":" .. chosen.slot) or nil,
                 itemID = chosen.itemID,
                 name = chosen.name,
                 link = chosen.link,
                 icon = chosen.icon,
                 ilvl = chosen.ilvl,
+                isBound = chosen.isBound,
                 isBoE = chosen.isBoE,
                 isEquippable = true,
                 eval = {

@@ -24,6 +24,8 @@ local selectedForSale = {
     unneededItems = {},
     craftingReagents = {},
     miscItems = {},
+    setEquipment = {},
+    suggestSet = {},
 }
 local selectedBank = {
     toBank = {},
@@ -229,8 +231,12 @@ end
 
 -- Selection helpers
 local function isSelectableForTab(tabKey, entry)
-    if tabKey == "sellEquipment" or tabKey == "unneededItems" or tabKey == "craftingReagents" or tabKey == "miscItems" then
+    if tabKey == "sellEquipment" or tabKey == "unneededItems" or tabKey == "craftingReagents"
+        or tabKey == "miscItems" or tabKey == "setEquipment" then
         return true
+    end
+    if tabKey == "suggestSet" then
+        return entry and entry.bag ~= nil and entry.slot ~= nil
     end
     return entry.totalPrice > 0
 end
@@ -541,9 +547,14 @@ local function sendNextMailBatch()
     end
 
     for _, entry in ipairs(attached) do
-        selectedBoE[entry.slotKey] = nil
-        if selectedForSale.craftingReagents then
-            selectedForSale.craftingReagents[entry.slotKey] = nil
+        if entry.slotKey then
+            selectedBoE[entry.slotKey] = nil
+            if selectedBank.toBank then
+                selectedBank.toBank[entry.slotKey] = nil
+            end
+            for _, selMap in pairs(selectedForSale) do
+                selMap[entry.slotKey] = nil
+            end
         end
     end
     pendingMailSentTotal = pendingMailSentTotal + #attached
@@ -603,23 +614,54 @@ function UI.CancelMailing()
 end
 
 local function getSelectedMailEntries(results)
-    if activeTab == "craftingReagents" then
-        pruneSelectedForSale("craftingReagents", results.craftingReagents)
-        local raw = getSelectedForSaleEntries("craftingReagents", results.craftingReagents)
+    local function filterMailable(raw)
         local mailable = {}
         local skippedBound = 0
-        for _, entry in ipairs(raw) do
-            if entry.isBound then
+        for _, entry in ipairs(raw or {}) do
+            if entry.bag == nil or entry.slot == nil then
+                -- Equipped items cannot be mailed directly
+            elseif entry.isBound then
                 skippedBound = skippedBound + 1
             else
                 table.insert(mailable, entry)
             end
         end
-        return mailable, "reagent", skippedBound
-    else
+        return mailable, skippedBound
+    end
+
+    if activeTab == "boeItems" then
         pruneSelectedBoE(results.boeItems)
         local raw = getSelectedBoEEntries(results.boeItems)
         return raw, "BoE", 0
+    elseif activeTab == "bankTransfer" then
+        if bankMode ~= "toBank" then
+            return {}, "item", 0
+        end
+        local bagItems = Scanner.ScanContainers(Compat.GetPlayerBagIndices())
+        pruneSelectedBank("toBank", bagItems)
+        local raw = getSelectedBankEntries("toBank", bagItems)
+        local mailable, skippedBound = filterMailable(raw)
+        return mailable, "bag", skippedBound
+    elseif activeTab == "suggestSet" then
+        local suggested = ns.Evaluator and ns.Evaluator.BuildSuggestedSet(results.specProfile) or nil
+        local rows = (suggested and suggested.rows) or {}
+        pruneSelectedForSale("suggestSet", rows)
+        local raw = getSelectedForSaleEntries("suggestSet", rows)
+        local mailable, skippedBound = filterMailable(raw)
+        return mailable, "gear", skippedBound
+    else
+        local tabList = results[activeTab] or {}
+        pruneSelectedForSale(activeTab, tabList)
+        local raw = getSelectedForSaleEntries(activeTab, tabList)
+        local mailable, skippedBound = filterMailable(raw)
+        local labels = {
+            sellEquipment = "gear",
+            unneededItems = "item",
+            craftingReagents = "reagent",
+            miscItems = "misc",
+            setEquipment = "set",
+        }
+        return mailable, labels[activeTab] or "item", skippedBound
     end
 end
 
@@ -636,7 +678,7 @@ function UI.AttachSelectedBoE()
     local selected, label, skippedBound = getSelectedMailEntries(results)
 
     if skippedBound > 0 then
-        ns.Print(string.format("Skipped %d soulbound reagent(s) that cannot be mailed.", skippedBound))
+        ns.Print(string.format("Skipped %d soulbound item(s) that cannot be mailed.", skippedBound))
     end
     if #selected == 0 then
         ns.Print("Select one or more unbound " .. label .. " items first.")
@@ -686,7 +728,7 @@ function UI.SendSelectedBoE()
     local selected, label, skippedBound = getSelectedMailEntries(results)
 
     if skippedBound > 0 then
-        ns.Print(string.format("Skipped %d soulbound reagent(s) that cannot be mailed.", skippedBound))
+        ns.Print(string.format("Skipped %d soulbound item(s) that cannot be mailed.", skippedBound))
     end
     if #selected == 0 then
         ns.Print("Select one or more unbound " .. label .. " items first.")
@@ -1097,6 +1139,10 @@ function UI.Refresh()
     pruneSelectedForSale("unneededItems", results.unneededItems)
     pruneSelectedForSale("craftingReagents", results.craftingReagents)
     pruneSelectedForSale("miscItems", results.miscItems)
+    pruneSelectedForSale("setEquipment", results.setEquipment)
+    if suggested and suggested.rows then
+        pruneSelectedForSale("suggestSet", suggested.rows)
+    end
     updateSidebarVisuals(results, suggested)
 
     -- Header location badge
@@ -1172,20 +1218,17 @@ function UI.Refresh()
     local bankItems, bankUncached = nil, 0
     local listTopOffset = -52
 
-    if activeTab == "boeItems" then
+    local showMailBar = false
+    if activeTab == "boeItems" or activeTab == "setEquipment" then
         mainFrame.mailBar:ClearAllPoints()
         mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 12, -52)
         mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame.contentPanel, "TOPRIGHT", -12, -52)
         mainFrame.mailBar:Show()
         mainFrame.mailSelectAllBtn:Show()
         mainFrame.mailClearBtn:Show()
+        showMailBar = true
         listTopOffset = -94
-        if not mainFrame.recipientBox:HasFocus() then
-            syncingRecipientText = true
-            mainFrame.recipientBox:SetText(db.mailRecipient or "")
-            syncingRecipientText = false
-        end
-    elseif activeTab == "craftingReagents" then
+    elseif isSellTab then
         mainFrame.sellBar:Show()
         mainFrame.mailBar:ClearAllPoints()
         mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 12, -88)
@@ -1193,25 +1236,32 @@ function UI.Refresh()
         mainFrame.mailBar:Show()
         mainFrame.mailSelectAllBtn:Hide()
         mainFrame.mailClearBtn:Hide()
+        showMailBar = true
         listTopOffset = -130
-        if not mainFrame.recipientBox:HasFocus() then
-            syncingRecipientText = true
-            mainFrame.recipientBox:SetText(db.mailRecipient or "")
-            syncingRecipientText = false
-        end
-    elseif isSellTab then
-        mainFrame.sellBar:Show()
-        listTopOffset = -92
     elseif activeTab == "suggestSet" then
         mainFrame.suggestBar:Show()
-        listTopOffset = -92
+        mainFrame.mailBar:ClearAllPoints()
+        mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 12, -88)
+        mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame.contentPanel, "TOPRIGHT", -12, -88)
+        mainFrame.mailBar:Show()
+        mainFrame.mailSelectAllBtn:Show()
+        mainFrame.mailClearBtn:Show()
+        showMailBar = true
+        listTopOffset = -130
     elseif activeTab == "bankTransfer" then
         mainFrame.bankBar:Show()
-        listTopOffset = -92
         if bankMode == "toBank" then
             mainFrame.bankToBankBtn:LockHighlight()
             mainFrame.bankToBagsBtn:UnlockHighlight()
             bankItems, _, bankUncached = Scanner.ScanContainers(Compat.GetPlayerBagIndices())
+            mainFrame.mailBar:ClearAllPoints()
+            mainFrame.mailBar:SetPoint("TOPLEFT", mainFrame.contentPanel, "TOPLEFT", 12, -88)
+            mainFrame.mailBar:SetPoint("TOPRIGHT", mainFrame.contentPanel, "TOPRIGHT", -12, -88)
+            mainFrame.mailBar:Show()
+            mainFrame.mailSelectAllBtn:Hide()
+            mainFrame.mailClearBtn:Hide()
+            showMailBar = true
+            listTopOffset = -130
         else
             mainFrame.bankToBankBtn:UnlockHighlight()
             mainFrame.bankToBagsBtn:LockHighlight()
@@ -1220,6 +1270,7 @@ function UI.Refresh()
             else
                 bankItems = {}
             end
+            listTopOffset = -92
         end
         if mainFrame.bankSortNowBtn then
             if ns.isAtBank and not (InCombatLockdown and InCombatLockdown()) then
@@ -1229,6 +1280,12 @@ function UI.Refresh()
             end
         end
         pruneSelectedBank(bankMode, bankItems)
+    end
+
+    if showMailBar and not mainFrame.recipientBox:HasFocus() then
+        syncingRecipientText = true
+        mainFrame.recipientBox:SetText(db.mailRecipient or "")
+        syncingRecipientText = false
     end
 
     mainFrame.colHeader:ClearAllPoints()
@@ -1319,7 +1376,7 @@ function UI.Refresh()
                     end
                     UI.Refresh()
                 end)
-            elseif isSellTab and isSelectableForTab(activeTab, entry) then
+            elseif (isSellTab or activeTab == "setEquipment" or activeTab == "suggestSet") and isSelectableForTab(activeTab, entry) then
                 showCheckbox = true
                 row.selectCheck:SetChecked(selectedForSale[activeTab][entry.slotKey] == entry.itemID)
                 row.selectCheck:SetScript("OnClick", function(self)
@@ -1733,11 +1790,7 @@ function UI.Refresh()
                 end
             end
         else
-            if activeTab == "craftingReagents" then
-                mainFrame.sellSelText:SetText("|cff8e98a8Check reagents to sell, mail, or delete|r")
-            else
-                mainFrame.sellSelText:SetText("|cff8e98a8Check items to multi-sell or multi-delete|r")
-            end
+            mainFrame.sellSelText:SetText("|cff8e98a8Check items to sell, mail, or delete|r")
             mainFrame.primaryBtn:SetText("Sell All")
             mainFrame.primaryBtn:SetScript("OnClick", UI.SellActiveTab)
             if ns.isAtMerchant and tabCopper > 0 and not sellingInProgress then
@@ -1750,25 +1803,34 @@ function UI.Refresh()
         mainFrame.primaryBtn:Show()
         mainFrame.rescanBtn:ClearAllPoints()
         mainFrame.rescanBtn:SetPoint("RIGHT", mainFrame.primaryBtn, "LEFT", -8, 0)
+    end
 
-        if activeTab == "craftingReagents" then
-            local mailableCount = 0
-            for _, entry in ipairs(selected) do
-                if not entry.isBound then
-                    mailableCount = mailableCount + 1
-                end
+    -- Unified mail bar button enable/disable across every tab
+    if showMailBar then
+        local selectedForMail = {}
+        if activeTab == "boeItems" then
+            selectedForMail = getSelectedBoEEntries(results.boeItems)
+        elseif activeTab == "bankTransfer" and bankMode == "toBank" then
+            selectedForMail = getSelectedBankEntries("toBank", list)
+        else
+            selectedForMail = getSelectedForSaleEntries(activeTab, list)
+        end
+        local mailableCount = 0
+        for _, entry in ipairs(selectedForMail) do
+            if entry.bag ~= nil and entry.slot ~= nil and not entry.isBound then
+                mailableCount = mailableCount + 1
             end
-            local hasRecipient = ((db.mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
-            if ns.isAtMailbox and mailableCount > 0 and not mailingInProgress then
-                mainFrame.attachMailBtn:Enable()
-            else
-                mainFrame.attachMailBtn:Disable()
-            end
-            if ns.isAtMailbox and mailableCount > 0 and hasRecipient and not mailingInProgress then
-                mainFrame.sendMailBtn:Enable()
-            else
-                mainFrame.sendMailBtn:Disable()
-            end
+        end
+        local hasRecipient = ((db.mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
+        if ns.isAtMailbox and mailableCount > 0 and not mailingInProgress then
+            mainFrame.attachMailBtn:Enable()
+        else
+            mainFrame.attachMailBtn:Disable()
+        end
+        if ns.isAtMailbox and mailableCount > 0 and hasRecipient and not mailingInProgress then
+            mainFrame.sendMailBtn:Enable()
+        else
+            mainFrame.sendMailBtn:Disable()
         end
     end
 
@@ -2049,10 +2111,12 @@ function UI.Init()
         end
         local hasRecipient = ((ns.GetDB().mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
         local hasSelection = false
-        if activeTab == "craftingReagents" then
-            hasSelection = next(selectedForSale.craftingReagents or {}) ~= nil
-        else
+        if activeTab == "boeItems" then
             hasSelection = next(selectedBoE) ~= nil
+        elseif activeTab == "bankTransfer" then
+            hasSelection = (bankMode == "toBank") and (next(selectedBank.toBank or {}) ~= nil)
+        else
+            hasSelection = next(selectedForSale[activeTab] or {}) ~= nil
         end
         if ns.isAtMailbox and hasSelection and hasRecipient and not mailingInProgress then
             mainFrame.sendMailBtn:Enable()
@@ -2370,8 +2434,23 @@ function UI.Init()
     mailSelectAllBtn:SetText("Select All")
     mailSelectAllBtn:SetScript("OnClick", function()
         local results = Scanner.ScanBags()
-        for _, entry in ipairs(results.boeItems or {}) do
-            selectedBoE[entry.slotKey] = entry.itemID
+        if activeTab == "boeItems" then
+            for _, entry in ipairs(results.boeItems or {}) do
+                selectedBoE[entry.slotKey] = entry.itemID
+            end
+        elseif activeTab == "suggestSet" then
+            local suggested = ns.Evaluator and ns.Evaluator.BuildSuggestedSet(results.specProfile) or nil
+            for _, entry in ipairs((suggested and suggested.rows) or {}) do
+                if entry.slotKey and entry.itemID then
+                    selectedForSale.suggestSet[entry.slotKey] = entry.itemID
+                end
+            end
+        elseif selectedForSale[activeTab] then
+            for _, entry in ipairs(results[activeTab] or {}) do
+                if isSelectableForTab(activeTab, entry) then
+                    selectedForSale[activeTab][entry.slotKey] = entry.itemID
+                end
+            end
         end
         UI.Refresh()
     end)
@@ -2382,7 +2461,11 @@ function UI.Init()
     mailClearBtn:SetPoint("LEFT", mailSelectAllBtn, "RIGHT", 4, 0)
     mailClearBtn:SetText("Clear")
     mailClearBtn:SetScript("OnClick", function()
-        selectedBoE = {}
+        if activeTab == "boeItems" then
+            selectedBoE = {}
+        elseif selectedForSale[activeTab] then
+            selectedForSale[activeTab] = {}
+        end
         UI.Refresh()
     end)
     f.mailClearBtn = mailClearBtn
