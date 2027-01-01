@@ -877,15 +877,15 @@ local function parseEquipTooltipEffects(itemLink, fallbackIlvl, bagID, slot, inv
                 end
             end
 
-            -- Spell Hit % / Hit % / Hit Rating (1% ≈ 14 rating equivalent)
+            -- Spell Hit % / Hit % / Hit Rating (1% ≈ 10 rating equivalent, matching ItemRankingsDB)
             v = lower:match("improves your chance to hit with spells by (%d+)%%")
             if v then
-                addMax("ITEM_MOD_HIT_SPELL_RATING_SHORT", (tonumber(v) or 0) * 14)
+                addMax("ITEM_MOD_HIT_SPELL_RATING_SHORT", (tonumber(v) or 0) * 10)
                 matchedNumeric = true
             else
                 v = lower:match("improves your chance to hit by (%d+)%%")
                 if v then
-                    addMax("ITEM_MOD_HIT_RATING_SHORT", (tonumber(v) or 0) * 14)
+                    addMax("ITEM_MOD_HIT_RATING_SHORT", (tonumber(v) or 0) * 10)
                     matchedNumeric = true
                 else
                     v = lower:match("increases your hit rating by (%d+)")
@@ -973,9 +973,31 @@ local function parseEquipTooltipEffects(itemLink, fallbackIlvl, bagID, slot, inv
                 matchedNumeric = true
             end
 
+            -- Utility-only Equip effects (run speed, stealth, professions, etc.) — tiny tiebreaker only
+            if not matchedNumeric and (
+                lower:find("run speed", 1, true)
+                or lower:find("movement speed", 1, true)
+                or lower:find("stealth", 1, true)
+                or lower:find("lockpicking", 1, true)
+                or lower:find("fishing", 1, true)
+                or lower:find("swim", 1, true)
+                or lower:find("mount speed", 1, true)
+                or lower:find("fall damage", 1, true)
+                or lower:find("herbalism", 1, true)
+                or lower:find("mining", 1, true)
+                or lower:find("skinning", 1, true)
+                or lower:find("engineering", 1, true)
+                or lower:find("underwater", 1, true)
+                or lower:find("minimap", 1, true)
+            ) then
+                addMax("EQUIP_SPECIAL_EFFECT", 3)
+                table.insert(parsed.specialEffects, rawLine)
+                matchedNumeric = true
+            end
+
             -- Non-numeric / proc Equip effect (e.g. "Equip: Your attacks have a chance to...")
             if not matchedNumeric then
-                local effectBonus = math.max(8, math.floor((fallbackIlvl or 40) * 0.45))
+                local effectBonus = math.max(8, math.floor((fallbackIlvl or 40) * 0.35))
                 addMax("EQUIP_SPECIAL_EFFECT", effectBonus)
                 table.insert(parsed.specialEffects, rawLine)
             end
@@ -1054,14 +1076,34 @@ function Evaluator.ScoreItem(itemLink, weights, fallbackIlvl, bagID, slot, invSl
 
     -- Always compute live stat score (handles random-suffix items like "of the Bandit" / "of the Monkey"
     -- whose base DB entry has no stats, plus any custom/modified items).
+    local isCasterSpec = ((weights.ITEM_MOD_SPELL_POWER_SHORT or 0) >= 1.8)
+        or ((weights.ITEM_MOD_SPELL_HEALING_DONE_SHORT or 0) >= 1.8)
+    local itemSP = (stats.ITEM_MOD_SPELL_POWER_SHORT or 0)
+        + (stats.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT or 0)
+        + (stats.ITEM_MOD_SPELL_HEALING_DONE_SHORT or 0)
+    local itemPhys = (stats.ITEM_MOD_STRENGTH_SHORT or 0)
+        + (stats.ITEM_MOD_AGILITY_SHORT or 0)
+        + (stats.ITEM_MOD_ATTACK_POWER_SHORT or 0)
+        + (stats.ITEM_MOD_FERAL_ATTACK_POWER_SHORT or 0)
+    local isPureCasterItem = (itemSP > 0 and itemPhys == 0)
+    local isPurePhysItem = (itemPhys > 0 and itemSP == 0)
+
     local liveScore = 0
     local hasWeightedStat = false
 
     for statKey, value in pairs(stats) do
         local w = weights[statKey]
         if w and value and value ~= 0 then
-            liveScore = liveScore + (value * w)
-            hasWeightedStat = true
+            local skipCrossRole = false
+            if statKey == "ITEM_MOD_CRIT_RATING_SHORT" or statKey == "ITEM_MOD_HIT_RATING_SHORT" then
+                if (not isCasterSpec and isPureCasterItem) or (isCasterSpec and isPurePhysItem) then
+                    skipCrossRole = true
+                end
+            end
+            if not skipCrossRole then
+                liveScore = liveScore + (value * w)
+                hasWeightedStat = true
+            end
         end
     end
 

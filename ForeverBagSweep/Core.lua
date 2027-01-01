@@ -355,10 +355,13 @@ local function handleSlashCommand(msg)
         ))
         local lookupID = parseItemID(rest)
         if lookupID then
-            local info = ns.ItemRankingsDB.GetItemRank(specKey, lookupID)
+            local _, _, _, _, _, _, _, _, eqLoc = Compat.GetItemInfo(lookupID)
+            local info = ns.ItemRankingsDB.GetItemRank(specKey, lookupID, eqLoc)
             if info then
-                ns.Print(string.format("  Item %d -> Rank #%d (Score %.1f)%s",
-                    lookupID, info.rank, info.score, info.effectNote and (" | " .. info.effectNote) or ""))
+                local tot = info.slotTotal and (" / " .. info.slotTotal) or ""
+                local slotStr = info.slotName and (" " .. info.slotName) or ""
+                ns.Print(string.format("  Item %d -> Rank [#%d%s]%s (Score %.1f)%s",
+                    lookupID, info.rank, tot, slotStr, info.score, info.effectNote and (" | " .. info.effectNote) or ""))
             else
                 ns.Print("  Item " .. lookupID .. " is not ranked for " .. specKey .. ".")
             end

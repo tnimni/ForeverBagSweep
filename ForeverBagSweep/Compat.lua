@@ -80,6 +80,10 @@ function Compat.EquipBagItem(bagID, slot)
     if InCombatLockdown and InCombatLockdown() then
         return false, "combat"
     end
+    local info = Compat.GetContainerItemInfo(bagID, slot)
+    if not info or info.isLocked then
+        return false, "locked"
+    end
     Compat.ClearCursor()
     Compat.PickupContainerItem(bagID, slot)
     if AutoEquipCursorItem then

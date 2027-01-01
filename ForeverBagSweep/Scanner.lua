@@ -400,16 +400,26 @@ function Scanner.ScanBags()
                     -- 1. Equipment Manager Set items are ALWAYS protected and listed separately
                     if equippable and setNames and #setNames > 0 then
                         entry.reason = "Set: " .. table.concat(setNames, ", ")
-                        if ns.ItemRankingsDB and ns.ItemRankingsDB.GetItemRank and specProfile and specProfile.specKey then
-                            local r = ns.ItemRankingsDB.GetItemRank(specProfile.specKey, itemID, equipLoc)
-                            if r then
+                        if Evaluator and Evaluator.ScoreItem and specProfile and specProfile.specKey then
+                            local sc, _, _, _, r = Evaluator.ScoreItem(
+                                entry.link, specProfile.weights, detailedIlvl, bagID, slot, nil, specProfile.specKey, equipLoc
+                            )
+                            if r and r.rank then
                                 entry.eval = {
                                     itemRank = r.rank,
                                     slotTotal = r.slotTotal,
                                     tooltipLines = {
                                         string.format("|cff00ccffForeverBagSweep (%s)|r", specProfile.label),
-                                        string.format("|cffffd100Forever DB Rank: #%d%s (Score %.1f)|r",
-                                            r.rank, r.slotTotal and (" / " .. r.slotTotal) or "", r.score or 0),
+                                        string.format("|cffffd100Forever DB Rank: [#%d%s] (Score %.1f)|r",
+                                            r.rank, r.slotTotal and (" / " .. r.slotTotal) or "", r.score or sc or 0),
+                                    },
+                                }
+                            elseif sc and sc > 0 then
+                                entry.eval = {
+                                    itemScore = sc,
+                                    tooltipLines = {
+                                        string.format("|cff00ccffForeverBagSweep (%s)|r", specProfile.label),
+                                        string.format("|cffffd100Forever DB Rank: [Random Suffix] (Live Score %.1f)|r", sc),
                                     },
                                 }
                             end

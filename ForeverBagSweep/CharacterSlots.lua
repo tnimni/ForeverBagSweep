@@ -358,14 +358,18 @@ local function showFlyoutForSlot(slotDef, slotBtn)
     local f = ensureFlyoutFrame()
     local specProfile = Evaluator and Evaluator.GetPlayerSpecProfile() or nil
     local eqRankTag = ""
-    if specProfile and specProfile.specKey and ns.ItemRankingsDB and ns.ItemRankingsDB.GetItemRank and GetInventoryItemLink then
+    if specProfile and specProfile.specKey and Evaluator and Evaluator.ScoreItem and GetInventoryItemLink then
         local eqLink = GetInventoryItemLink("player", slotDef.id)
         if eqLink then
-            local eqID = tonumber(eqLink:match("item:(%d+)"))
-            local _, _, _, _, _, _, _, _, eqLoc = Compat.GetItemInfo(eqLink)
-            local eqRank = eqID and ns.ItemRankingsDB.GetItemRank(specProfile.specKey, eqID, eqLoc)
+            local _, _, _, eqBaseIlvl, _, _, _, _, eqLoc = Compat.GetItemInfo(eqLink)
+            local eqIlvl = Compat.GetDetailedItemLevelInfo(eqLink) or eqBaseIlvl or 0
+            local eqScore, _, _, _, eqRank = Evaluator.ScoreItem(
+                eqLink, specProfile.weights, eqIlvl, nil, nil, slotDef.id, specProfile.specKey, eqLoc
+            )
             if eqRank and eqRank.rank then
                 eqRankTag = string.format(" — Equipped |cffffd100[#%d]|r", eqRank.rank)
+            elseif eqScore and eqScore > 0 then
+                eqRankTag = string.format(" — Equipped |cffffd100[Score %.1f]|r", eqScore)
             end
         end
     end

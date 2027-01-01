@@ -37,6 +37,7 @@ local pendingMailLabel = "BoE"
 local pendingMailSentTotal = 0
 local syncingRecipientText = false
 local armedMultiDeleteTab = nil
+local lastMailableSelectedCount = 0
 
 local NAV_GROUPS = {
     {
@@ -1821,6 +1822,7 @@ function UI.Refresh()
                 mailableCount = mailableCount + 1
             end
         end
+        lastMailableSelectedCount = mailableCount
         local hasRecipient = ((db.mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
         if ns.isAtMailbox and mailableCount > 0 and not mailingInProgress then
             mainFrame.attachMailBtn:Enable()
@@ -2110,15 +2112,7 @@ function UI.Init()
             return
         end
         local hasRecipient = ((ns.GetDB().mailRecipient or ""):match("^%s*(.-)%s*$")) ~= ""
-        local hasSelection = false
-        if activeTab == "boeItems" then
-            hasSelection = next(selectedBoE) ~= nil
-        elseif activeTab == "bankTransfer" then
-            hasSelection = (bankMode == "toBank") and (next(selectedBank.toBank or {}) ~= nil)
-        else
-            hasSelection = next(selectedForSale[activeTab] or {}) ~= nil
-        end
-        if ns.isAtMailbox and hasSelection and hasRecipient and not mailingInProgress then
+        if ns.isAtMailbox and lastMailableSelectedCount > 0 and hasRecipient and not mailingInProgress then
             mainFrame.sendMailBtn:Enable()
         else
             mainFrame.sendMailBtn:Disable()
@@ -2694,9 +2688,10 @@ function UI.Init()
                 ns.Print("Open your Bank first to sort bank bags.")
                 return
             end
-            ok, err = Compat.SortBankBags()
+            ok, err = Compat.SortBankBags(UI.Refresh)
             if ok then
-                ns.Print("Sorted Bank bags.")
+                ns.Print("Sorting Bank bags...")
+                return
             end
         else
             ok, err = Compat.SortBags()
