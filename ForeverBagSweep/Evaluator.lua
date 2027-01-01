@@ -158,22 +158,44 @@ local PROFILES = {
             EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
+    FERAL_DPS = {
+        priority = "Agi > Str > Feral AP > Hit > Crit",
+        weights = {
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 1.5,
+            ITEM_MOD_AGILITY_SHORT = 2.5,
+            ITEM_MOD_STRENGTH_SHORT = 2.3,
+            ITEM_MOD_FERAL_ATTACK_POWER_SHORT = 1.05,
+            ITEM_MOD_ATTACK_POWER_SHORT = 1.0,
+            ITEM_MOD_HIT_RATING_SHORT = 2.7,
+            ITEM_MOD_HIT_MELEE_RATING_SHORT = 2.7,
+            ITEM_MOD_CRIT_RATING_SHORT = 2.1,
+            ITEM_MOD_CRIT_MELEE_RATING_SHORT = 2.1,
+            ITEM_MOD_HASTE_RATING_SHORT = 1.7,
+            ITEM_MOD_EXPERTISE_RATING_SHORT = 1.8,
+            ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT = 1.6,
+            ITEM_MOD_MASTERY_RATING_SHORT = 1.4,
+            ITEM_MOD_VERSATILITY = 1.3,
+            ITEM_MOD_STAMINA_SHORT = 0.5,
+            RESISTANCE0_NAME = 0.03,
+            EQUIP_SPECIAL_EFFECT = 1.0,
+        },
+    },
     TANK_AGI = {
         priority = "Stam > Agi > Armor > Dodge > AP",
         weights = {
-            ITEM_MOD_STAMINA_SHORT = 2.5,
-            ITEM_MOD_AGILITY_SHORT = 2.4,
+            ITEM_MOD_STAMINA_SHORT = 2.6,
+            ITEM_MOD_AGILITY_SHORT = 2.5,
             ITEM_MOD_DODGE_RATING_SHORT = 2.1,
-            ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 2.0,
-            ITEM_MOD_FERAL_ATTACK_POWER_SHORT = 1.1,
-            ITEM_MOD_ATTACK_POWER_SHORT = 0.9,
-            ITEM_MOD_STRENGTH_SHORT = 1.1,
-            ITEM_MOD_HIT_RATING_SHORT = 1.3,
-            ITEM_MOD_CRIT_RATING_SHORT = 1.2,
+            ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 2.2,
+            ITEM_MOD_FERAL_ATTACK_POWER_SHORT = 1.0,
+            ITEM_MOD_ATTACK_POWER_SHORT = 0.85,
+            ITEM_MOD_STRENGTH_SHORT = 1.3,
+            ITEM_MOD_HIT_RATING_SHORT = 1.6,
+            ITEM_MOD_CRIT_RATING_SHORT = 1.3,
             ITEM_MOD_MASTERY_RATING_SHORT = 1.6,
             ITEM_MOD_VERSATILITY = 1.5,
-            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 2.5,
-            RESISTANCE0_NAME = 0.28,
+            ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 1.0,
+            RESISTANCE0_NAME = 0.30,
             EQUIP_SPECIAL_EFFECT = 1.0,
         },
     },
@@ -294,11 +316,13 @@ local SPEC_PROFILE_MAP = {
     },
     DRUID = {
         balance = "CASTER_DPS",
-        feral = "MELEE_AGI",
-        ["feral combat"] = "MELEE_AGI",
+        feral = "FERAL_DPS",
+        ["feral combat"] = "FERAL_DPS",
+        ["feral dps"] = "FERAL_DPS",
         guardian = "TANK_AGI",
+        ["feral tank"] = "TANK_AGI",
         restoration = "HEALER",
-        default = "MELEE_AGI",
+        default = "FERAL_DPS",
     },
     DEATHKNIGHT = {
         blood = "TANK_STR",
@@ -369,7 +393,7 @@ local CLASS_SPEC_CHOICES = {
     },
     DRUID = {
         { name = "Balance",     profile = "CASTER_DPS" },
-        { name = "Feral DPS",   profile = "MELEE_AGI" },
+        { name = "Feral DPS",   profile = "FERAL_DPS" },
         { name = "Feral Tank",  profile = "TANK_AGI" },
         { name = "Restoration", profile = "HEALER" },
     },
@@ -994,18 +1018,34 @@ local function hasRandomSuffix(itemLink)
         return false
     end
     local payload = itemLink:match("item:([^|]+)")
-    if not payload then
-        return false
-    end
-    -- item:itemID:enchantID:gem1:gem2:gem3:gem4:suffixID:...
-    local idx = 0
-    for field in (payload .. ":"):gmatch("([^:]*):") do
-        idx = idx + 1
-        if idx == 7 then
-            local suffixID = tonumber(field)
-            return suffixID ~= nil and suffixID ~= 0
+    if payload then
+        -- 1. Classic format: item:itemID:enchantID:gem1:gem2:gem3:gem4:suffixID:...
+        local idx = 0
+        for field in (payload .. ":"):gmatch("([^:]*):") do
+            idx = idx + 1
+            if idx == 7 then
+                local suffixID = tonumber(field)
+                if suffixID ~= nil and suffixID ~= 0 then
+                    return true
+                end
+                break
+            end
         end
     end
+
+    -- 2. Modern/Forever format (random suffix via bonusIDs): compare link's display name
+    -- against the base itemID's name (e.g. "Spiritchaser Staff of the Monkey" vs "Spiritchaser Staff").
+    local linkName = itemLink:match("%[([^%]]+)%]")
+    local itemID = extractItemID(itemLink)
+    if linkName and itemID then
+        local baseName = Compat.GetItemInfo(itemID)
+        if baseName and baseName ~= "" and #linkName > #baseName
+            and linkName:sub(1, #baseName) == baseName
+            and linkName:sub(#baseName + 1, #baseName + 4) == " of " then
+            return true
+        end
+    end
+
     return false
 end
 
